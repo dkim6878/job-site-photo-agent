@@ -104,4 +104,4 @@ Built with TypeScript, the Claude API and sharp. Inside the admin it uses Payloa
 
 ## Credits
 
-Minseo Kim decided what it should do and where the photos come from, labelled the test photos and chose the model from the results. Claude Code wrote the code.
+Minseo Kim decided what it should do and where the photos come from, labelled the test photos and chose the model from the results. AI coding tools wrote the code.

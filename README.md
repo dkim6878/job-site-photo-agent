@@ -2,7 +2,7 @@
 
 Sorts the photos a homebuilder's crew takes at building sites, and puts the ones worth showing into website drafts. A person approves every photo first, and nothing is published by the program.
 
-It's built for Nature Housing, my family's homebuilding company in Korea.
+It's built for Nature Housing, a homebuilding company in Korea.
 
 **Where it stands (December 2026):** it sorts real job-site photos and puts them in website drafts in testing. It isn't connected to the company's work app yet, and staff aren't using it yet.
 

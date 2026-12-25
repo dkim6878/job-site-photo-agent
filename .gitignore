@@ -1,0 +1,7 @@
+node_modules/
+.env
+.DS_Store
+# Photos and labels for the accuracy test: they show real homes.
+_agent-test/
+# The agent's private copies.
+incoming/

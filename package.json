@@ -1,0 +1,24 @@
+{
+  "name": "job-site-photo-agent",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsx --test src/agent/*.test.ts tools/*.test.mjs",
+    "check": "tsc",
+    "try": "tsx scripts/try.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
+    "heic-decode": "2.1.0",
+    "sharp": "0.35.5"
+  },
+  "devDependencies": {
+    "@types/heic-decode": "2.0.1",
+    "@types/node": "22.19.9",
+    "tsx": "4.23.15",
+    "typescript": "5.7.3"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

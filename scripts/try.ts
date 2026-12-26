@@ -18,7 +18,10 @@ if (!files.length) {
 const ask = asker(AGENT.model)
 for (const file of files) {
   const { look, cost } = await ask(await smallCopy(await readFile(file)))
-  // As for a site whose house is done. On one still being built, a photo that looks finished waits for a person.
-  const { list, reason } = sortPhoto(look, { siteDone: true, byPerson: false }, AGENT)
-  console.log(`${file}: ${LISTS[list]}${reason && ` (${reason})`}\n  ${JSON.stringify(look)}, $${cost.toFixed(4)}`)
+  console.log(`${file}  ($${cost.toFixed(4)})\n  ${JSON.stringify(look)}`)
+  // Where it goes also depends on whether its house is done.
+  for (const siteDone of [true, false]) {
+    const { list, reason } = sortPhoto(look, { siteDone, byPerson: false }, AGENT)
+    console.log(`  ${siteDone ? 'house done:       ' : 'still being built:'} ${LISTS[list]}${reason && ` (${reason})`}`)
+  }
 }

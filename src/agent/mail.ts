@@ -10,7 +10,7 @@ const link = (list: string) => `${process.env.SERVER_URL ?? 'http://localhost:41
 
 async function send(payload: Payload, subject: string, text: string): Promise<boolean> {
   const to = staffEmails()
-  if (!to.length) return true
+  if (!to.length) { payload.logger.warn(`사진 정리: ALERT_EMAILS가 비어 있어 메일을 보내지 않음: ${subject}`); return true }
   try {
     await payload.sendEmail({ to, subject: `[네이처하우징] ${subject}`, text })
     return true

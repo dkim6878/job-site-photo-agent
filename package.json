@@ -5,7 +5,8 @@
   "scripts": {
     "test": "tsx --test src/agent/*.test.ts tools/*.test.mjs",
     "check": "tsc",
-    "try": "tsx scripts/try.ts"
+    "try": "tsx scripts/try.ts",
+    "check-flow": "tsx scripts/check-flow.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.25.0",

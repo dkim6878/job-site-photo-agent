@@ -40,10 +40,20 @@ test('gives back the answer and what it cost', async () => {
 
 test('an answer that was declined, cut off or broken is no answer, but still costs', async () => {
   for (const stop_reason of ['refusal', 'max_tokens', 'schema_enforcement_failed']) {
-    const { look, cost } = await asker('claude-opus-5-6', fake(answer({ stop_reason, content: [{ type: 'text', text: '{"buil' }] })).client)(Buffer.from('x'))
+    const { look, cost } = await asker('claude-opus-5-6', fake(answer({ stop_reason })).client)(Buffer.from('x'))
     assert.equal(look, null)
     assert.ok(cost > 0)
   }
+  for (const text of ['{"buil', 'null', '{}', JSON.stringify({ ...bathroom, finished: 'nearly' }), JSON.stringify({ ...bathroom, warnings: 'face' }), JSON.stringify({ ...bathroom, warnings: ['dog'] }), JSON.stringify({ ...bathroom, clear: 'yes' })]) {
+    const { look, cost } = await asker('claude-opus-5-6', fake(answer({ content: [{ type: 'text', text }] })).client)(Buffer.from('x'))
+    assert.equal(look, null, text)
+    assert.ok(cost > 0)
+  }
+})
+
+test('nothing but the six answers is passed on', async () => {
+  const text = JSON.stringify({ ...bathroom, checkedBy: 'someone', hash: 'x' })
+  assert.deepEqual((await asker('claude-opus-5-6', fake(answer({ content: [{ type: 'text', text }] })).client)(Buffer.from('x'))).look, bathroom)
 })
 
 test('an API error is thrown, and only one about the photo itself counts against the photo', async () => {
@@ -53,6 +63,7 @@ test('an API error is thrown, and only one about the photo itself counts against
     [401, 'invalid x-api-key', false], [429, 'rate limit', false], [500, 'internal', false],
     [400, 'Your credit balance is too low to access the Anthropic API.', false],
     [400, 'messages.0.content.0.image.source.base64: Could not process image', true],
+    [400, 'This model does not support image input.', false],
   ] as const) {
     await assert.rejects(asker('claude-opus-5-6', fake(error(status, message)).client)(Buffer.from('x')), e => isPhotoError(e) === aboutPhoto, message)
   }

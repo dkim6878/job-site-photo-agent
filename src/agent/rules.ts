@@ -44,7 +44,7 @@ export const canApprove = ({ list, reason }: { list: string; reason?: string | n
 export function inWords(photo: Partial<IncomingPhoto>): string {
   if (!photo.building) return '아직 살펴보지 못함'
   if (photo.building === 'no') return ''   // the reason beside it says so
-  if (photo.finished === 'finished') return `완공 · ${photo.shows === 'unsure' ? '어디인지 모름' : photo.shows}`
+  if (photo.finished === 'finished') return `완공 · ${!photo.shows || photo.shows === 'unsure' ? '어디인지 모름' : photo.shows}`
   if (photo.finished === 'progress') return `공사 과정 · ${STAGES.find(([value]) => value === photo.stage)?.[1] ?? '단계 모름'}`
   return '완공인지 모름'
 }

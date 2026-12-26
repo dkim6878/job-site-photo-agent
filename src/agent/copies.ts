@@ -7,15 +7,16 @@ import { heicToJpeg, MAX_PIXELS, oneConversion } from '../heic'
 
 // The photo agent's own small copy of each 플로우 photo: what the AI is shown and what staff see until they approve one.
 
-// By content, not by name: HEIC and AVIF files both start with an `ftyp` box, and sharp reads AVIF itself.
-export const isHeic = (data: Buffer) => data.toString('latin1', 4, 8) === 'ftyp' && !data.toString('latin1', 8, 12).startsWith('avi')
+// By content, not by name: HEIC and AVIF files both start with an `ftyp` box naming what they can be read as, and sharp
+// reads AVIF itself.
+export const isHeic = (data: Buffer) => data.toString('latin1', 4, 8) === 'ftyp' && !/avi[fs]/.test(data.toString('latin1', 8, Math.min(data.readUInt32BE(0), 64)))
 
-/** Upright, at most 1280 px on the long side, WebP, with the camera's hidden information (such as the location) left out. */
-export const smallCopy = (original: Buffer): Promise<Buffer> =>
+/** Upright, at most `size` px on the long side, WebP, with the camera's hidden information (such as the location) left out. */
+export const smallCopy = (original: Buffer, size = 1280): Promise<Buffer> =>
   oneConversion(async () =>
     sharp(isHeic(original) ? await heicToJpeg(original) : original, { limitInputPixels: MAX_PIXELS })
       .autoOrient()
-      .resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true })
+      .resize({ width: size, height: size, fit: 'inside', withoutEnlargement: true })
       .webp({ quality: 80 })
       .toBuffer())
 

@@ -70,6 +70,23 @@ const SCHEMA = {
   additionalProperties: false,
 }
 
+/** The answer, or null if it is broken or has anything in it but the fixed choices. */
+function readAnswer(text: string): Look | null {
+  const { warnings, clear, ...choices } = SCHEMA.properties
+  try {
+    const look = JSON.parse(text)
+    const good = Object.entries(choices).every(([name, { enum: values }]) => values.includes(look[name]))
+      && Array.isArray(look.warnings) && look.warnings.every((w: string) => warnings.items.enum.includes(w)) && typeof look.clear === clear.type
+    return good ? { building: look.building, finished: look.finished, shows: look.shows, stage: look.stage, warnings: [...new Set<Look['warnings'][number]>(look.warnings)], clear: look.clear } : null
+  } catch {
+    return null
+  }
+}
+
+/** Everything about the request but the model and the photo: the accuracy test's answers are only good for the same one. */
+const EFFORT = 'low'
+export const REQUEST = JSON.stringify([QUESTIONS, SCHEMA, EFFORT])
+
 /** Dollars per million tokens (platform.claude.com/docs/en/about-claude/pricing, 2026-12). */
 export const PRICES = {
   'claude-opus-5-6': { in: 4, out: 20 },
@@ -87,7 +104,7 @@ export function asker(model: Model, client = new Anthropic({ timeout: 60_000 }))
     const { content, stop_reason, usage } = await client.messages.create({
       model,
       max_tokens: 4000,
-      output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
+      output_config: { effort: EFFORT, format: { type: 'json_schema', schema: SCHEMA } },
       messages: [{
         role: 'user',
         content: [
@@ -98,10 +115,10 @@ export function asker(model: Model, client = new Anthropic({ timeout: 60_000 }))
     })
     const cost = (usage.input_tokens * PRICES[model].in + usage.output_tokens * PRICES[model].out) / 1_000_000
     const text = content.find(block => block.type === 'text')?.text
-    return { look: stop_reason === 'end_turn' && text ? JSON.parse(text) as Look : null, cost }
+    return { look: stop_reason === 'end_turn' && text ? readAnswer(text) : null, cost }
   }
 }
 
 /** True when the API refused this one photo. Anything else (no credit, too many requests, an outage) isn't the photo's fault. */
 export const isPhotoError = (error: unknown): boolean =>
-  error instanceof Anthropic.APIError && (error.status === 413 || (error.status === 400 && /image/i.test(error.message)))
+  error instanceof Anthropic.APIError && (error.status === 413 || (error.status === 400 && /image/i.test(error.message) && !/model/i.test(error.message)))   // "this model takes no images" is about them all

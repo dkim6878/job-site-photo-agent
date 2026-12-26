@@ -7,7 +7,7 @@ export type FlowPhoto = { attachId: string; url: string; size: number; name: str
 export type FlowPost = { postId: string; at: Date }
 export type Flow = {
   projects(): Promise<{ projectId: string; title: string }[]>
-  /** One page, newest first. `next` is the cursor of the page after it, or null. */
+  /** One page, in whatever order 플로우 has them (its documentation doesn't say). `next` is the cursor of the page after it, or null. */
   posts(projectId: string, cursor?: number): Promise<{ posts: FlowPost[]; next: number | null }>
   photos(postId: string, withComments: boolean): Promise<FlowPhoto[]>
   download(url: string): Promise<Buffer>
@@ -35,11 +35,13 @@ const list = (data: Item, name: string): Item[] => {
 }
 /** 20260509093000, in Korean time. */
 const time = (item: Item): Date => {
-  const at = new Date(text(item, 'registeredDateTime').replace(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/, '$1-$2-$3T$4:$5:$6+09:00'))
+  const [, y, month, day, h, min, s] = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/.exec(text(item, 'registeredDateTime')) ?? []
+  const at = new Date(`${y}-${month}-${day}T${h}:${min}:${s}+09:00`)
   if (isNaN(at.getTime())) throw new FlowError('shape', 'registeredDateTime')
   return at
 }
 const nextCursor = (data: Item, cursor: number): number | null => {
+  if (typeof data.hasNext !== 'boolean') throw new FlowError('shape', 'hasNext')
   if (!data.hasNext) return null
   const next = Number(data.lastCursor)
   if (!(next > cursor)) throw new FlowError('shape', 'lastCursor')   // asking for the same page again would never end
@@ -60,14 +62,16 @@ export const companyFlow = (): Flow =>
 
 /** `gapMs` between requests: 플로우 allows 1,000 reads a minute. */
 export function flowClient(key: string, base = 'https://api.flow.team', gapMs = 100, pace: Pace = { free: 0, closed: 0 }): Flow {
-  const busy = (waitMs: number) => { pace.closed = Date.now() + waitMs; return new FlowError('busy', '429', waitMs) }
+  const busy = (waitMs: number) => { pace.closed = Math.max(pace.closed, Date.now() + waitMs); return new FlowError('busy', '429', waitMs) }
+  const checkOpen = () => { const wait = pace.closed - Date.now(); if (wait > 0) throw new FlowError('busy', 'still waiting', wait) }
 
-  async function request(url: string, headers: Record<string, string>): Promise<Response> {
+  async function request(url: string, headers: Record<string, string>, redirect: 'error' | 'follow'): Promise<Response> {
+    checkOpen()
     const now = Date.now(), start = Math.max(now, pace.free)
-    if (now < pace.closed) throw new FlowError('busy', 'still waiting', pace.closed - now)
     pace.free = start + gapMs
     if (start > now) await new Promise(resolve => setTimeout(resolve, start - now))
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) }).catch((error: Error) => { throw new FlowError('down', error.message) })
+    checkOpen()   // the request before this one may have been told to wait
+    const res = await fetch(url, { headers, redirect, signal: AbortSignal.timeout(60_000) }).catch((error: Error) => { throw new FlowError('down', error.message) })
     if (res.status === 429) throw busy((Number(res.headers.get('retry-after')) || 60) * 1000)
     if (res.status === 404) throw new FlowError('gone', '404')
     if (res.status >= 500) throw new FlowError('down', String(res.status))
@@ -75,7 +79,8 @@ export function flowClient(key: string, base = 'https://api.flow.team', gapMs = 
   }
 
   async function get(path: string): Promise<Item> {
-    const res = await request(base + path, { 'x-flow-api-key': key, 'Content-Type': 'application/json' })
+    // Sent on to another address, fetch would take the key along.
+    const res = await request(base + path, { 'x-flow-api-key': key, 'Content-Type': 'application/json' }, 'error')
     if (res.status === 401) throw new FlowError('refused', '401')
     const body = await res.json().catch(() => null) as { response?: { success?: boolean; code?: number; data?: Item } } | null
     // One project this account can't open must not stop the others, so 403 is `gone` and not `refused`.
@@ -83,7 +88,8 @@ export function flowClient(key: string, base = 'https://api.flow.team', gapMs = 
     if (code === 401) throw new FlowError('refused', '401')
     if (code === 403 || code === 404) throw new FlowError('gone', String(code))
     if (code === 429) throw busy(60_000)
-    if (code !== 200 || !body?.response?.data) throw new FlowError('shape', `${path.split('?')[0]} ${code}`)
+    if (code >= 500) throw new FlowError('down', String(code))
+    if (code !== 200 || !body?.response?.data || body.response.success === false) throw new FlowError('shape', `${path.split('?')[0]} ${code}`)
     return body.response.data
   }
 
@@ -97,6 +103,11 @@ export function flowClient(key: string, base = 'https://api.flow.team', gapMs = 
     }
     return items
   }
+
+  /** Something closed to this account, or deleted, doesn't hide what else is in the post. */
+  // shortcut: if 플로우 closed every comment to this key, nobody would be told. scripts/check-flow.ts shows how many photos
+  // comments hold; count the closed ones here if that is many.
+  const unlessClosed = (items: Promise<Item[]>, instead: Item[]) => items.catch(error => { if (error instanceof FlowError && error.kind === 'gone') return instead; throw error })
 
   return {
     async projects() {
@@ -114,14 +125,13 @@ export function flowClient(key: string, base = 'https://api.flow.team', gapMs = 
       const images = (item: Item, when: Date) => list(item, 'attachments').map(a => photo(a, when)).filter(p => IMAGE.test(p.name))
       const found = [...list(post, 'imageAttachments').map(a => photo(a, at)), ...images(post, at)]
       if (withComments) {
-        for (const comment of await all(`/user/comments/${id}`, 'comments')) {
-          const when = time(comment)
-          found.push(...images(comment, when))
+        for (const comment of await unlessClosed(all(`/user/comments/${id}`, 'comments'), [])) {
+          found.push(...images(comment, time(comment)))
           // A comment comes with its first ten replies; the rest are asked for on their own.
-          const replies = comment.replyHasNext
-            ? await all(`/user/comments/${id}/replies/${encodeURIComponent(text(comment, 'commentId'))}`, 'replies')
-            : Array.isArray(comment.replies) ? comment.replies as Item[] : []
-          for (const reply of replies) found.push(...images(reply, when))
+          const first = comment.replies == null ? [] : list(comment, 'replies')
+          if (first.length >= 10 && comment.replyHasNext == null) throw new FlowError('shape', 'replyHasNext')
+          const replies = comment.replyHasNext ? await unlessClosed(all(`/user/comments/${id}/replies/${encodeURIComponent(text(comment, 'commentId'))}`, 'replies'), first) : first
+          for (const reply of replies) found.push(...images(reply, time(reply)))
         }
       }
       return [...new Map(found.map(p => [p.attachId, p])).values()]
@@ -129,7 +139,7 @@ export function flowClient(key: string, base = 'https://api.flow.team', gapMs = 
 
     async download(url) {
       if (!url.startsWith('https://') && !url.startsWith(`${base}/`)) throw new FlowError('shape', 'photo address')
-      const res = await request(url, {})   // never with the key: the address may be on another server
+      const res = await request(url, {}, 'follow')   // never with the key: the address may be on another server
       if (!res.ok) throw new FlowError('refused', `photo ${res.status}`)
       if (/text\/html|json/.test(res.headers.get('content-type') ?? '')) throw new FlowError('shape', 'a page instead of a photo')
       const parts: Uint8Array[] = []

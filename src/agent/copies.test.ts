@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 
 import sharp from 'sharp'
 
-import { deleteCopy, readCopy, saveCopy, smallCopy } from './copies'
+import { deleteCopy, isHeic, readCopy, saveCopy, smallCopy } from './copies'
 
 const plain = (width: number, height: number) => sharp({ create: { width, height, channels: 3, background: '#4a7' } }).jpeg()
 
@@ -24,6 +24,21 @@ test('a photo taken sideways comes out upright', async () => {
 
 test('a small photo is not enlarged', async () => {
   assert.equal((await sharp(await smallCopy(await plain(800, 600).toBuffer())).metadata()).width, 800)
+})
+
+test("an iPhone's HEIC photo is read", async () => {
+  const heic = readFileSync(path.join(import.meta.dirname, '../../tools/tiny.heic'))
+  assert.ok(isHeic(heic) && !isHeic(await plain(10, 10).toBuffer()))
+  const copy = await sharp(await smallCopy(heic)).metadata()
+  assert.deepEqual([copy.format, copy.width, copy.height], ['webp', 64, 48])
+})
+
+test('an AVIF photo is not taken for an HEIC one, whichever of its names comes first', async () => {
+  const avif = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#4a7' } }).avif().toBuffer()
+  const other = Buffer.from(avif)
+  other.write('mif1', 8, 'latin1')
+  for (const file of [avif, other]) assert.equal(isHeic(file), false)
+  assert.equal((await sharp(await smallCopy(avif)).metadata()).width, 64)
 })
 
 test('a file that is not a readable photo throws, and the next one still works', async () => {

@@ -1,13 +1,17 @@
-import { APIError, type CollectionConfig, type Endpoint, type Field, type Payload, type PayloadRequest } from 'payload'
+import { createHash } from 'node:crypto'
+
+import { addDataAndFileToRequest, APIError, type CollectionConfig, type Endpoint, type Field, type Payload, type PayloadRequest } from 'payload'
 
 import { approve } from '../agent/approve'
-import { readCopy } from '../agent/copies'
+import { readCopy, smallCopy } from '../agent/copies'
 import { companyFlow } from '../agent/flow'
 import type { Look } from '../agent/look'
+import { fetchOriginal, MOST_TRIES } from '../agent/round'
 import { lookOf, sortPhoto, WARNING_LABELS } from '../agent/rules'
 import { AGENT } from '../agent/settings'
 import { logChanges, logReads } from '../audit'
 import type { IncomingPhoto } from '../payload-types'
+import { photoTurn } from '../queue'
 import { STAGES } from '../stages'
 
 // Photos the agent (src/agent/) found in 플로우, with the AI's answers and the list each was sorted into. They can show
@@ -31,8 +35,26 @@ export async function listFor(payload: Payload, site: IncomingPhoto['site'], loo
   return found || sorted.list !== 'candidate' ? sorted : { list: 'check' as const, reason: '현장이 지워짐' }
 }
 
+/** Payload's own saving, in turn (queue.ts). A collection's endpoints come before Payload's, which are added after them. */
+export const savingInTurn: Endpoint[] = ['/', '/:id'].map(path => ({
+  path, method: 'patch',
+  handler: async req => {
+    if (!isStaff(req)) return say('로그인해 주세요.', 401)
+    // What they sent is read before their turn: over a line that stalls it would hold up everyone else. It can be read
+    // only once, so Payload is shown there is nothing left to read.
+    await addDataAndFileToRequest(req)
+    Object.defineProperty(req, 'body', { value: null })
+    return photoTurn(async () => {
+      const { endpoints } = req.payload.collections[req.routeParams!.collection as 'incoming-photos'].config
+      return (endpoints || []).filter(e => e.path === path && e.method === 'patch').at(-1)!.handler(req)
+    })
+  },
+}))
+
 const isStaff = (req: PayloadRequest) => req.user?.collection === 'users'
 const say = (message: string, status: number) => Response.json({ message }, { status })
+
+const picture = (data: Buffer) => new Response(new Uint8Array(data), { headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } })
 
 const copy: Endpoint = {
   path: '/:id/copy', method: 'get',
@@ -40,7 +62,22 @@ const copy: Endpoint = {
     if (!isStaff(req)) return say('로그인해 주세요.', 401)
     const data = await readCopy(String(req.routeParams?.id)).catch(() => null)
     if (!data) return say('사진이 없습니다.', 404)
-    return new Response(new Uint8Array(data), { headers: { 'Content-Type': 'image/webp', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } })
+    return picture(data)
+  },
+}
+
+/** 원본 크기로 보기: as large as 사진 보관함 would make it public (collections/Media.ts), fetched from 플로우 each time. A
+ *  number plate or a document too small to read in the copy can be read here. */
+const large: Endpoint = {
+  path: '/:id/large', method: 'get',
+  handler: async req => {
+    if (!isStaff(req)) return say('로그인해 주세요.', 401)
+    const photo = await req.payload.findByID({ collection: 'incoming-photos', id: String(req.routeParams?.id), depth: 0, req }).catch(() => null)
+    if (!photo?.hash || !process.env.FLOW_API_KEY) return say('사진이 없습니다.', 404)
+    const original = await fetchOriginal(companyFlow(), photo).catch(() => null)
+    if (original && createHash('sha256').update(original).digest('hex') !== photo.hash) return say('플로우의 사진이 그 사이 다른 사진으로 바뀌었습니다. 이 사진은 초안에 넣을 수 없습니다.', 409)
+    const data = original && await smallCopy(original, 3840).catch(() => null)
+    return data ? picture(data) : say('플로우에서 사진을 가져오지 못했습니다. 잠시 뒤 다시 해 주세요.', 502)
   },
 }
 
@@ -51,7 +88,7 @@ async function chosen(req: PayloadRequest): Promise<{ ids: string[]; confirmed?:
   return Array.isArray(ids) && ids.length > 0 && ids.length <= 100 && ids.every(id => typeof id === 'string') ? body : null
 }
 
-// shortcut: 30 at a time, as the web server gives up on an answer after five minutes; answer at once and work on if staff need more.
+// shortcut: 30 at a time, as the web server gives up on an answer after five minutes (approve.ts stops in time and says what is left); answer at once and work on if staff need more.
 const AT_ONCE = 30
 
 /** 홈페이지 초안에 넣기 (agent/approve.ts). `confirmed`: the person has checked that nothing private shows. */
@@ -74,10 +111,10 @@ const skip: Endpoint = {
     if (!isStaff(req)) return say('로그인해 주세요.', 401)
     const ids = (await chosen(req))?.ids
     if (!ids) return say('잘못된 요청입니다.', 400)
-    const { docs } = await req.payload.update({
+    const { docs } = await photoTurn(() => req.payload.update({
       collection: 'incoming-photos', data: { list: 'skipped' }, context: { agent: true }, req,
       where: { and: [{ id: { in: ids } }, { list: { in: OPEN } }] },
-    })
+    }))
     return Response.json({ skipped: docs.length })
   },
 }
@@ -99,7 +136,7 @@ export const IncomingPhotos: CollectionConfig = {
   disableDuplicate: true,
   disableBulkEdit: true,
   access: { create: () => false, delete: () => false },   // reading and correcting: signed-in staff
-  endpoints: [copy, add, skip],
+  endpoints: [copy, large, add, skip, ...savingInTurn],
   hooks: {
     afterOperation: [logReads],
     afterChange: [logChanges],
@@ -108,6 +145,8 @@ export const IncomingPhotos: CollectionConfig = {
       async ({ data, operation, originalDoc, req }) => {
         if (operation !== 'update' || req.context.agent) return data
         if (!isOpen(originalDoc)) throw new APIError('이 사진은 이미 처리되어 고칠 수 없습니다.', 400, null, true)
+        // Never opened, so nobody has seen it and there is nothing to correct: it gets one more try.
+        if (!originalDoc.hash) return { ...data, building: null, finished: null, shows: null, stage: null, clear: null, confirmed: false, list: 'waiting', reason: null, tries: MOST_TRIES }
         const photo = { ...originalDoc, ...data }
         const by = (req.user as { name?: string; email?: string } | null)
         return {

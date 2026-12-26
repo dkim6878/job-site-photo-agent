@@ -60,5 +60,6 @@ test('a photo can be approved from 홈페이지 후보, or from 확인 필요 on
   assert.equal(canApprove({ list: 'check', reason: '' }, on), false)
   assert.equal(canApprove({ list: 'check', reason: '' }, off), true)
   assert.equal(canApprove({ list: 'check', reason: 'AI가 확신하지 못함' }, off), false)
-  for (const list of ['kept', 'waiting', 'used', 'skipped', 'old', 'same']) assert.equal(canApprove({ list, reason: '' }, off), false, list)
+  for (const list of ['kept', 'waiting', 'used', 'skipped', 'old', 'same'])
+    for (const trust of [on, off]) assert.equal(canApprove({ list, reason: '' }, trust), false, list)
 })

@@ -1,8 +1,8 @@
-import { getPayload } from 'payload'
+import { getPayload, type Payload } from 'payload'
 
 import type { AgentState } from '../payload-types'
-import { companyFlow } from './flow'
-import { asker } from './look'
+import { companyFlow, type Flow } from './flow'
+import { asker, type Asker } from './look'
 import { mailAlarm, mailSummary } from './mail'
 import { runRound } from './round'
 import { AGENT } from './settings'
@@ -10,8 +10,10 @@ import { AGENT } from './settings'
 // When the photo agent works: a round every ten minutes, a full one each night, a summary e-mail each morning, and an
 // e-mail when it has stopped working. Started from src/instrumentation.ts.
 
-const FIRST = 30_000, EVERY = 10 * 60_000, DAY = 24 * 3600_000
-type State = Partial<Pick<AgentState, 'startedAt' | 'lastRoundAt' | 'lastFullAt' | 'lastSummaryAt' | 'lastAlarmAt'>>
+export const FIRST = 30_000
+const EVERY = 10 * 60_000, DAY = 24 * 3600_000
+/** `triedFullAt`: when a full round last began, finished or not. Kept in memory only. */
+type State = Partial<Pick<AgentState, 'startedAt' | 'lastRoundAt' | 'lastFullAt' | 'lastSummaryAt' | 'lastAlarmAt'>> & { triedFullAt?: string }
 
 /** The last time it was this o'clock in Korea. */
 function lastTime(hour: number, now: Date): number {
@@ -21,17 +23,29 @@ function lastTime(hour: number, now: Date): number {
 
 export function due(state: State, now: Date): { full: boolean; summary: boolean; alarm: boolean } {
   const time = (at?: string | null) => (at ? Date.parse(at) : null)
-  const summary = time(state.lastSummaryAt) ?? time(state.startedAt), worked = time(state.lastRoundAt) ?? time(state.startedAt), told = time(state.lastAlarmAt)
+  const started = time(state.startedAt), full = time(state.lastFullAt), tried = time(state.triedFullAt), told = time(state.lastAlarmAt)
+  const summary = time(state.lastSummaryAt) ?? started
+  const over = (at: number | null, long: number) => at !== null && now.getTime() - at > long
   return {
-    full: (time(state.lastFullAt) ?? 0) < lastTime(2, now),
+    // One that failed is tried again six hours later, not every ten minutes: it reads everything.
+    full: (full ?? 0) < lastTime(2, now) && (tried === null || over(tried, DAY / 4)),
     summary: summary !== null && summary < lastTime(8, now),
-    alarm: worked !== null && now.getTime() - worked > DAY && (told === null || now.getTime() - told >= DAY),
+    // Ordinary rounds can go well while the nightly one keeps failing, and photos in comments then never arrive.
+    alarm: (over(time(state.lastRoundAt) ?? started, DAY) || over(full ?? started, 2 * DAY)) && (told === null || now.getTime() - told >= DAY),
   }
+}
+
+/** One turn: a round, and the morning's summary once it is due. */
+export async function work(payload: Payload, state: State, { flow, ask, now }: { flow: Flow; ask: Asker; now: Date }): Promise<void> {
+  const { full, summary } = due(state, now)
+  await runRound(payload, { flow, ask, full, now })   // the same `now`: what this round sorts belongs to today's summary, not also to tomorrow's
+  const since = state.lastSummaryAt ? Date.parse(state.lastSummaryAt) : Date.parse(state.startedAt!) - 1   // the very first round is at startedAt itself
+  if (summary && await mailSummary(payload, new Date(since))) await payload.updateGlobal({ slug: 'agent-state', data: { lastSummaryAt: now.toISOString() } })
 }
 
 export async function startAgent(): Promise<void> {
   const { default: config } = await import('@payload-config')
-  let running = false, first = true
+  let running = false, first = true, triedFullAt: string | undefined
 
   const tick = async () => {
     const payload = await getPayload({ config })
@@ -45,9 +59,10 @@ export async function startAgent(): Promise<void> {
     first = false
     if (running) return
     running = true
+    state = { ...state, triedFullAt }
+    if (due(state, now).full) triedFullAt = now.toISOString()
     try {
-      await runRound(payload, { flow: companyFlow(), ask: asker(AGENT.model), full: due(state, now).full })
-      if (due(state, now).summary && await mailSummary(payload, new Date(state.lastSummaryAt ?? state.startedAt!))) await remember({ lastSummaryAt: now.toISOString() })
+      await work(payload, state, { flow: companyFlow(), ask: asker(AGENT.model), now })
     } finally {
       running = false
     }

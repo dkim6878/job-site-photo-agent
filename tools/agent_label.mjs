@@ -98,10 +98,11 @@ function serve(port) {
       if (url.pathname === "/") return send(200, "text/html; charset=utf-8", PAGE);
       if (url.pathname === "/list") return send(200, "application/json", JSON.stringify({ items: [...list.keys()].map(id => ({ id })), labels, counts: counts() }));
       if (url.pathname === "/photo") {
-        let file = list.get(url.searchParams.get("id"));
+        const id = url.searchParams.get("id");
+        let file = list.get(id);
         if (!file) return send(404, "text/plain", "not in the list");
         if (/\.heic$/i.test(file)) {   // browsers can't show iPhone photos; sips comes with macOS
-          const jpg = path.join(converted, `${path.basename(file)}.jpg`);
+          const jpg = path.join(converted, `${encodeURIComponent(id)}.jpg`);   // not the file's name: IMG_0001.HEIC can be in two folders
           if (!existsSync(jpg)) execFileSync("sips", ["-s", "format", "jpeg", file, "--out", jpg], { stdio: "ignore" });
           file = jpg;
         }

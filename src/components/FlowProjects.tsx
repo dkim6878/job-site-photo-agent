@@ -36,7 +36,7 @@ export function FlowProjects({ waiting, connected, ignored, sites }: { waiting: 
           <p>연결한 프로젝트의 사진만 들어옵니다. 연결하기 전에 올라온 사진은 가져오지 않습니다. 목록에 현장이 없으면 시공 현장에 초안으로 먼저 만들어 주세요.</p>
           <ul>
             {waiting.map(p => {
-              const site = picked[p.id] ?? p.suggested ?? ''
+              const wanted = picked[p.id] ?? p.suggested ?? '', site = sites.some(s => s.id === wanted) ? wanted : ''   // it may have been taken since
               return (
                 <li key={p.id}>
                   <span className="nh-flow__title">{p.title}{p.lastPostAt && <small> 마지막 글 {day(p.lastPostAt)}</small>}</span>

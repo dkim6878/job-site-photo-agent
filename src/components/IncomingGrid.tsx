@@ -53,8 +53,8 @@ export function IncomingGrid({ sites, counts, trust }: { sites: { id: string; na
     return { ok: Boolean(res?.ok && answer), answer }
   }
   const skip = async () => {
-    const { ok, answer } = await send('skip')
-    setMessage(ok ? `${answer.skipped}장을 「안 씀」으로 옮겼습니다. 「전체」에서 다시 찾을 수 있습니다.` : '옮기지 못했습니다. 잠시 뒤 다시 해 주세요.')
+    const { ok, answer } = await send('skip'), left = chosen.length - (answer?.skipped ?? 0)
+    setMessage(ok ? `${answer.skipped}장을 「안 씀」으로 옮겼습니다. 「전체」에서 다시 찾을 수 있습니다.${left ? ` ${left}장은 옮기지 못했습니다. 그 사이 초안에 들어갔을 수 있습니다.` : ''}` : '옮기지 못했습니다. 잠시 뒤 다시 해 주세요.')
   }
   const approve = async () => {
     if (!window.confirm(CONFIRM)) return
@@ -62,7 +62,7 @@ export function IncomingGrid({ sites, counts, trust }: { sites: { id: string; na
     if (!ok) return setMessage(answer?.message ?? '넣었는지 확인하지 못했습니다. 잠시 뒤 이 화면을 새로 고쳐 확인해 주세요.')
     setMessage(answer.added ? `${answer.added}장을 초안에 넣었습니다. 미리 보기로 확인하고 게시해야 홈페이지에 나옵니다.` : '넣은 사진이 없습니다.')
     setProblems(answer.problems)
-    if (answer.added) setFilled([...new Set(chosen.map(p => p.site as string))])
+    setFilled(answer.sites)
   }
 
   return (
@@ -80,7 +80,7 @@ export function IncomingGrid({ sites, counts, trust }: { sites: { id: string; na
           </select>
         </label>
       </div>
-      {!trust.warnings && <p className="nh-incoming__note">AI가 얼굴, 차량 번호, 주소, 서류를 놓칠 수 있습니다. 쓰기 전에 사진을 크게 열어 직접 확인해 주세요.</p>}
+      {!trust.warnings && <p className="nh-incoming__note">AI가 얼굴, 차량 번호, 주소, 서류를 놓칠 수 있습니다. 쓰기 전에 사진을 눌러 「원본 크기로 보기」로 직접 확인해 주세요.</p>}
       <ul className="nh-incoming__tiles">
         {photos.map(photo => {
           const name = sites.find(s => s.id === photo.site)?.name ?? '현장 없음'

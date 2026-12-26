@@ -43,9 +43,46 @@ test("finds a post's photos, also those sent as files, and leaves other files ou
 
 test('finds photos in comments and replies, past the ten replies a comment comes with', async () => {
   const post = standin.state.addPost('101', [photo('a.jpg')])
-  standin.state.addComment(post, [photo('b.jpg')], { replies: Array.from({ length: 13 }, (_, i) => [photo(`r${i}.jpg`)]) })
+  const at = new Date('2026-05-09T00:30:00Z'), repliedAt = new Date('2026-05-10T00:30:00Z')
+  standin.state.addComment(post, [photo('b.jpg')], { at, repliedAt, replies: Array.from({ length: 13 }, (_, i) => [photo(`r${i}.jpg`)]) })
   assert.equal((await flow.photos(post.postId, false)).length, 1)
-  assert.equal((await flow.photos(post.postId, true)).length, 1 + 1 + 13)
+  const all = await flow.photos(post.postId, true)
+  assert.equal(all.length, 1 + 1 + 13)
+  assert.deepEqual([all[1].at, all[2].at], [at, repliedAt], 'a reply has its own time')
+})
+
+test("a post's own photos are found when its comments are closed to us", async () => {
+  const post = standin.state.addPost('101', [photo('a.jpg')])
+  standin.state.closedComments.add(post.postId)
+  assert.deepEqual((await flow.photos(post.postId, true)).map(p => p.name), ['a.jpg'])
+})
+
+test('one comment whose replies are closed to us does not hide the others', async () => {
+  const post = standin.state.addPost('101', [photo('a.jpg')])
+  const closed = standin.state.addComment(post, [photo('b.jpg')], { replies: Array.from({ length: 12 }, (_, i) => [photo(`r${i}.jpg`)]) })
+  standin.state.addComment(post, [photo('c.jpg')])
+  standin.state.closedComments.add(closed.commentId)
+  assert.deepEqual((await flow.photos(post.postId, true)).map(p => p.name), ['a.jpg', 'b.jpg', ...Array.from({ length: 10 }, (_, i) => `r${i}.jpg`), 'c.jpg'])
+})
+
+test('never follows 플로우 to another address with the key', async () => {
+  const seen: unknown[] = []
+  const elsewhere = http.createServer((req, res) => { seen.push(req.headers['x-flow-api-key']); res.end('{}') }).listen(0, '127.0.0.1')
+  await new Promise(r => elsewhere.once('listening', r))
+  const moved = http.createServer((_, res) => { res.writeHead(302, { Location: `http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}/` }); res.end() }).listen(0, '127.0.0.1')
+  await new Promise(r => moved.once('listening', r))
+  await assert.rejects(flowClient('secret', `http://127.0.0.1:${(moved.address() as AddressInfo).port}`).projects(), kind('down'))
+  assert.deepEqual(seen, [])
+  elsewhere.close(); moved.close()
+})
+
+test('a request already in line also waits when the one before it is told to', async () => {
+  const { state } = standin
+  state.mode = 'busy'
+  const line = flowClient('standin-key', standin.url, 200), sent = state.requests.length
+  const [first, second] = await Promise.allSettled([line.projects(), line.projects()])
+  assert.ok([first, second].every(r => r.status === 'rejected' && kind('busy')(r.reason)))
+  assert.equal(state.requests.length, sent + 1)
 })
 
 test('says what went wrong', async () => {
@@ -93,12 +130,22 @@ test('an answer in another shape is an error, not an empty one', async () => {
   await new Promise(r => server.once('listening', r))
   const odd = flowClient('k', `http://127.0.0.1:${(server.address() as AddressInfo).port}`)
   const data = (d: object) => ({ response: { success: true, code: 200, data: d } })
-  for (body of ['<html>', {}, data({}), data({ imageAttachments: [{ fileName: 'a.jpg' }] }), data({ imageAttachments: [{ attachId: '1', fileName: 'a.jpg' }] })])
+  const image = { attachId: '1', fileName: 'a.jpg', attachUrl: 'https://example.com/a' }, whole = { registeredDateTime: '20260509093000', imageAttachments: [image], attachments: [] }
+  body = data(whole)
+  assert.equal((await odd.photos('1', false)).length, 1)
+  for (body of ['<html>', {}, data({}), { response: { ...data(whole).response, success: false } }, ...Object.keys(whole).map(k => data({ ...whole, [k]: undefined })), ...Object.keys(image).map(k => data({ ...whole, imageAttachments: [{ ...image, [k]: undefined }] }))])
     await assert.rejects(odd.photos('1', false), kind('shape'), JSON.stringify(body))
   body = data({ posts: [], hasNext: true, lastCursor: 0 })
   await assert.rejects(odd.posts('1', 0), kind('shape'), 'a next page that is not further on would never end')
+  const post = { postId: '1', registeredDateTime: '20260509093000' }
+  body = data({ posts: [post], hasNext: false, lastCursor: -1 })
+  assert.equal((await odd.posts('1')).posts[0].at.toISOString(), '2026-05-09T00:30:00.000Z')
+  for (body of [data({ posts: [post] }), data({ posts: [post], hasNext: 'N' }), ...['2026-05-09 09:30:00', '202605090930', '20261399093000'].map(registeredDateTime => data({ posts: [{ ...post, registeredDateTime }], hasNext: false }))])
+    await assert.rejects(odd.posts('1'), kind('shape'), JSON.stringify(body))
   body = { response: { success: false, code: 401, error: { code: 'UNAUTHORIZED_ERROR' } } }
   await assert.rejects(odd.projects(), kind('refused'), 'an error sent with status 200')
+  body = { response: { success: false, code: 500 } }
+  await assert.rejects(odd.projects(), kind('down'), 'an outage sent with status 200')
   server.close()
 })
 

@@ -1,7 +1,9 @@
 // The photo agent's accuracy test (the results are in README.md).
 // Sends the labelled photos in _agent-test/ to the real AI and counts what it got right. It costs money, so
-// it says how much to expect and waits for y. Answers are kept in answers.json: a photo is never sent twice for the same
-// questions and model, and --max counts everything spent on the test so far, not only this run.
+// it says how much to expect and waits for y. Answers are kept in answers.json and used again while the request and model
+// stay the same. --max counts every answer kept so far, not only this run's; one lost on the way back isn't in it.
+// Its files, beside the photos: queue.json, [{ id, path }]; labels.json, { id: { state: 'finished' | 'progress' | 'render' | 'unsure' } },
+// written by tools/agent_label.mjs; stages.json, [{ path, stage, use: 'tune' | 'score' }], with the stages of src/stages.ts.
 // Usage (with ANTHROPIC_API_KEY set, or signed in with `ant auth login`):
 //   npx tsx scripts/score-agent.ts tune claude-opus-5-6 --max 15     20 of each label, 6 renders and 33 stage photos; lists each miss
 //   npx tsx scripts/score-agent.ts score claude-opus-5-6 --max 15    all the others; totals only, so they can't shape the questions
@@ -12,7 +14,7 @@ import { createInterface } from 'node:readline/promises'
 
 import { groups } from '../tools/agent_label.mjs'
 import { smallCopy } from '../src/agent/copies'
-import { asker, type Look, type Model, PRICES, QUESTIONS } from '../src/agent/look'
+import { asker, type Look, type Model, PRICES, REQUEST } from '../src/agent/look'
 import { score, split, type Truth } from '../src/agent/score'
 
 const [use, model, flag, limit] = process.argv.slice(2) as ['tune' | 'score', Model, string, string]
@@ -35,16 +37,21 @@ if (short.length) {
   process.exit(1)
 }
 
+// Some photos are both in 플로우 and on the old website. One used for practice is never scored, nor one scored twice.
+const contents = new Map<string, string>()
+const content = (file: string) => contents.get(file) ?? contents.set(file, createHash('sha256').update(readFileSync(path.join(root, file))).digest('hex')).get(file)!
+const staged = read('stages.json') as { path: string; stage: Truth; use: string }[]
+const kinds = [['finished', 20], ['progress', 20], ['render', 6]] as const
+const seen = new Set([...kinds.flatMap(([k, n]) => split(labelled[k], n).tune.map(id => paths.get(id)!)), ...staged.filter(s => s.use === 'tune').map(s => s.path)].map(content))
 const photos: { truth: Truth; path: string }[] = [
-  ...(['finished', 'progress', 'render'] as const).flatMap(truth =>
-    split(labelled[truth], truth === 'render' ? 6 : 20)[use].map(id => ({ truth, path: paths.get(id)! }))),
-  ...(read('stages.json') as { path: string; stage: Truth; use: string }[]).filter(s => s.use === use).map(s => ({ truth: s.stage, path: s.path })),
-]
+  ...kinds.flatMap(([truth, n]) => split(labelled[truth], n, id => seen.has(content(paths.get(id)!)))[use].map(id => ({ truth, path: paths.get(id)! }))),
+  ...staged.filter(s => s.use === use).map(s => ({ truth: s.stage, path: s.path })),
+].filter((p, i, all) => use === 'tune' || (!seen.has(content(p.path)) && all.findIndex(q => content(q.path) === content(p.path)) === i))
 
 type Answer = { look: Look | null; cost: number }
 const answersFile = path.join(dir, 'answers.json')
 const answers: Record<string, Answer> = existsSync(answersFile) ? JSON.parse(readFileSync(answersFile, 'utf8')) : {}
-const asked = createHash('sha256').update(QUESTIONS).digest('hex').slice(0, 12)
+const asked = createHash('sha256').update(REQUEST).digest('hex').slice(0, 12)
 const key = (photo: string) => `${model} ${asked} ${photo}`
 const spent = () => Object.values(answers).reduce((sum, a) => sum + a.cost, 0)
 

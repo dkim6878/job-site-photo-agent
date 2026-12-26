@@ -1,5 +1,5 @@
 import type { IncomingPhoto } from '../payload-types'
-import { STAGES, type StageValue } from '../stages'
+import { ROOMS, STAGES, type StageValue } from '../stages'
 import type { Look } from './look'
 import type { Trust } from './settings'
 
@@ -47,6 +47,23 @@ export function inWords(photo: Partial<IncomingPhoto>): string {
   if (photo.finished === 'finished') return `완공 · ${!photo.shows || photo.shows === 'unsure' ? '어디인지 모름' : photo.shows}`
   if (photo.finished === 'progress') return `공사 과정 · ${STAGES.find(([value]) => value === photo.stage)?.[1] ?? '단계 모름'}`
   return '완공인지 모름'
+}
+
+/** What a photo shows as one choice, for the menu on its tile: 「완공 · 욕실」 is finished:욕실, 「공사 과정 · 골조」 progress:framing. */
+export const CHOICES: readonly (readonly [string, string])[] = [
+  ...ROOMS.map(room => [`finished:${room}`, `완공 · ${room}`] as const),
+  ...STAGES.map(([value, label]) => [`progress:${value}`, `공사 과정 · ${label}`] as const),
+  ['progress:unsure', '공사 과정 · 단계 모름'],
+]
+/** Its choice now, or '' while it waits for a person: then even picking what the AI said is an answer. */
+export function choiceOf({ list, finished, shows, stage }: Partial<IncomingPhoto>): string {
+  if (list === 'check') return ''
+  const choice = finished === 'finished' ? `finished:${shows}` : `progress:${stage && stage !== 'none' ? stage : 'unsure'}`
+  return CHOICES.some(([value]) => value === choice) ? choice : ''
+}
+export function answersFor(choice: string): Partial<IncomingPhoto> {
+  const [finished, what] = choice.split(':')
+  return { building: 'yes', ...(finished === 'finished' ? { finished, shows: what as Look['shows'] } : { finished: 'progress', stage: what as Look['stage'] }) }
 }
 
 /** 분류 and 공정 단계 for 사진 보관함. */

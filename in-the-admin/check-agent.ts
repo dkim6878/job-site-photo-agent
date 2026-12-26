@@ -31,6 +31,7 @@ const { runRound } = await import('../src/agent/round')
 const { approve } = await import('../src/agent/approve')
 const { readCopy } = await import('../src/agent/copies')
 const { AGENT } = await import('../src/agent/settings')
+const { answersFor } = await import('../src/agent/rules')
 const { FIRST, work } = await import('../src/agent/timer')
 const { mailAlarm } = await import('../src/agent/mail')
 const { purgeOld } = await import('../src/site')
@@ -523,7 +524,11 @@ let oldPost!: ReturnType<typeof state.addPost>
   check('adding: refused while a colleague is editing the site, before anything is downloaded', busy.json?.added === 0 && /고치고/.test(busy.json.problems[0]) && downloads() === calls, busy.json)
   await payload.delete({ collection: 'payload-locked-documents', id: lock.id })
 
-  await api('PATCH', `/incoming-photos/${tile.id}`, { stage: 'tile' })   // as staff do, while the AI's stages are off
+  // The menu on a tile (components/IncomingGrid.tsx), as staff use it while the AI's stages are off.
+  const tagged = await api('PATCH', `/incoming-photos/${tile.id}`, answersFor('progress:tile'))
+  check('the menu on a tile: saved, sorted, and marked with who did it', tagged.json?.doc?.stage === 'tile' && tagged.json.doc.list === 'candidate' && tagged.json.doc.checkedBy === '점검', tagged.json)
+  const warnedStill = await api('PATCH', `/incoming-photos/${face.id}`, answersFor('finished:욕실'))
+  check('the menu on a tile: it cannot clear a warning', warnedStill.json?.doc?.list === 'kept' && warnedStill.json.doc.warnings?.join() === 'face', warnedStill.json)
   const logged = (await payload.count({ collection: 'audit-log' })).totalDocs
   const done = await add([tile.id, bath.id])
   const site = await draftOf(g.site.id), live = await payload.findByID({ collection: 'sites', id: g.site.id, draft: false, depth: 0 })

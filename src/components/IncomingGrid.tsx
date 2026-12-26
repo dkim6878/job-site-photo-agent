@@ -8,7 +8,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useState } from 'react'
 
-import { canApprove, inWords } from '../agent/rules'
+import { answersFor, canApprove, CHOICES, choiceOf, inWords } from '../agent/rules'
 import type { Trust } from '../agent/settings'
 import type { IncomingPhoto } from '../payload-types'
 
@@ -52,6 +52,19 @@ export function IncomingGrid({ sites, counts, trust }: { sites: { id: string; na
     router.refresh()
     return { ok: Boolean(res?.ok && answer), answer }
   }
+  /** The menu on a tile: saved at once, as 「고치기」 and 저장 would, and sorted again by the server.
+   *  shortcut: on Windows an arrow key on the closed menu saves at each step (Alt+↓ opens it first); add a save button if staff work by keyboard. */
+  async function tag(photo: IncomingPhoto, choice: string) {
+    setBusy(true)
+    setProblems([])
+    setFilled([])
+    const res = await fetch(`/api/incoming-photos/${photo.id}`, { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(answersFor(choice)) }).catch(() => null)
+    const answer = await res?.json().catch(() => null), now = answer?.doc as IncomingPhoto | undefined
+    setBusy(false)
+    setMessage(!res?.ok || !now ? answer?.errors?.[0]?.message ?? '저장하지 못했습니다. 잠시 뒤 다시 해 주세요.'
+      : `「${inWords(now)}」로 저장했습니다.${now.list === photo.list ? '' : ` 이제 「${LISTS.find(([value]) => value === now.list)?.[1] ?? '전체'}」에 있습니다.`}`)
+    router.refresh()
+  }
   const skip = async () => {
     const { ok, answer } = await send('skip'), left = chosen.length - (answer?.skipped ?? 0)
     setMessage(ok ? `${answer.skipped}장을 「안 씀」으로 옮겼습니다. 「전체」에서 다시 찾을 수 있습니다.${left ? ` ${left}장은 옮기지 못했습니다. 그 사이 초안에 들어갔을 수 있습니다.` : ''}` : '옮기지 못했습니다. 잠시 뒤 다시 해 주세요.')
@@ -80,19 +93,26 @@ export function IncomingGrid({ sites, counts, trust }: { sites: { id: string; na
           </select>
         </label>
       </div>
-      {!trust.warnings && <p className="nh-incoming__note">AI가 얼굴, 차량 번호, 주소, 서류를 놓칠 수 있습니다. 쓰기 전에 사진을 눌러 「원본 크기로 보기」로 직접 확인해 주세요.</p>}
+      {!trust.warnings && <p className="nh-incoming__note">AI가 얼굴, 차량 번호, 주소, 서류를 놓칠 수 있습니다. 쓰기 전에 사진을 눌러 원본 크기로 직접 확인해 주세요.</p>}
       <ul className="nh-incoming__tiles">
         {photos.map(photo => {
           const name = sites.find(s => s.id === photo.site)?.name ?? '현장 없음'
-          const open = `/admin/collections/incoming-photos/${photo.id}`
+          const open = `/admin/collections/incoming-photos/${photo.id}`, picture = <img src={`/api/incoming-photos/${photo.id}/copy`} alt="" loading="lazy" />
+          const waits = photo.list === 'check' || photo.list === 'candidate'
           return (
             <li key={photo.id}>
-              <Link href={open} tabIndex={-1} aria-hidden><img src={`/api/incoming-photos/${photo.id}/copy`} alt="" loading="lazy" /></Link>
+              {photo.hash ? <a href={`/api/incoming-photos/${photo.id}/large`} target="_blank" rel="noreferrer" aria-label={`${name}, ${inWords(photo)} 원본 크기로 보기`}>{picture}</a>
+                : <Link href={open} tabIndex={-1} aria-hidden>{picture}</Link>}
               <strong>{name}</strong>
-              <span>{inWords(photo)}</span>
+              {waits && photo.hash ? (
+                <select aria-label={`${name}, 무엇을 찍은 사진인지`} value={choiceOf(photo)} disabled={busy} onChange={e => tag(photo, e.target.value)}>
+                  {!choiceOf(photo) && <option value="" disabled>{inWords(photo)}?</option>}
+                  {CHOICES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              ) : <span>{inWords(photo)}</span>}
               {(photo.reason || DONE[photo.list]) && <span className="nh-incoming__reason">{photo.reason || DONE[photo.list]}</span>}
               <div>
-                {(photo.list === 'check' || photo.list === 'candidate') && (
+                {waits && (
                   <label><input type="checkbox" checked={ticked.includes(photo.id)} onChange={e => setTicked(e.target.checked ? [...ticked, photo.id] : ticked.filter(id => id !== photo.id))} /> 고르기</label>
                 )}
                 <Link href={open} aria-label={`${name}, ${inWords(photo)} 고치기`}>고치기</Link>
@@ -110,7 +130,7 @@ export function IncomingGrid({ sites, counts, trust }: { sites: { id: string; na
         <div className="nh-incoming__actions">
           <button type="button" className="btn btn--style-primary btn--size-medium" disabled={busy || !ready} aria-describedby={ready ? undefined : 'nh-not-ready'} onClick={approve}>고른 {chosen.length}장을 홈페이지 초안에 넣기</button>
           <button type="button" className="btn btn--style-secondary btn--size-medium" disabled={busy} onClick={skip}>고른 {chosen.length}장 안 씀</button>
-          {!ready && <p id="nh-not-ready">「확인 필요」 사진이 있어 초안에 넣을 수 없습니다. 「고치기」에서 내용을 확인하고 저장한 뒤 넣어 주세요.</p>}
+          {!ready && <p id="nh-not-ready">「확인 필요」 사진이 있어 초안에 넣을 수 없습니다. 사진 아래 메뉴에서 맞는 것을 고른 뒤 넣어 주세요.</p>}
         </div>
       )}
     </div>

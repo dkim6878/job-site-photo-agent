@@ -1,11 +1,10 @@
 import Anthropic from '@anthropic-ai/sdk'
 
-import { STAGES, type StageValue } from '../stages'
+import { ROOMS, STAGES, type StageValue } from '../stages'
 
 // The one thing the photo agent asks the AI: the same fixed questions about each photo, answered from fixed choices. It
 // gets the small copy and nothing else (no post, site name or address), and it can't do anything but answer.
 
-const ROOMS = ['외관', '거실·주방', '방', '욕실', '그 밖의 실내'] as const
 const WARNINGS = ['face', 'plate', 'address', 'paperwork'] as const
 
 export type Look = {

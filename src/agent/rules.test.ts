@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { Look } from './look'
-import { answersOf, canApprove, lookOf, sortPhoto, suggestSite, tagsOf } from './rules'
+import { answersFor, answersOf, canApprove, CHOICES, choiceOf, inWords, lookOf, sortPhoto, suggestSite, tagsOf } from './rules'
 
 const trust = { candidates: true, warnings: true, stages: true }
 const bathroom: Look = { building: 'yes', finished: 'finished', shows: '욕실', stage: 'none', warnings: [], clear: true }
@@ -43,6 +43,18 @@ test("with stages left to staff, the AI's is not filled in, and the one a person
   assert.equal(answersOf(tiling, trust).stage, 'tile')
   assert.deepEqual(tagsOf(lookOf(saved)), { area: '공사 과정', stage: null })
   assert.deepEqual(tagsOf(lookOf({ ...saved, stage: 'roof' })), { area: '공사 과정', stage: 'roof' })
+})
+
+test('the menu on a tile: every choice is what it says once saved, and one that waits for a person has none yet', () => {
+  for (const [choice, label] of CHOICES) {
+    const photo = { list: 'candidate' as const, ...answersFor(choice) }
+    assert.equal(choiceOf(photo), choice)
+    assert.equal(inWords(photo), label)
+    assert.equal(choiceOf({ ...photo, list: 'check' }), '')
+    assert.equal(sortPhoto(lookOf(photo), { siteDone: false, byPerson: true }, { candidates: true, warnings: false, stages: false }).list, 'candidate')
+  }
+  assert.equal(choiceOf({ list: 'candidate', finished: 'progress', stage: null }), 'progress:unsure')
+  assert.equal(choiceOf({ list: 'candidate', finished: 'finished', shows: 'unsure' }), '')
 })
 
 test('the site a 플로우 project most likely belongs to', () => {

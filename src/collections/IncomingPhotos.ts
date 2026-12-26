@@ -12,7 +12,7 @@ import { AGENT } from '../agent/settings'
 import { logChanges, logReads } from '../audit'
 import type { IncomingPhoto } from '../payload-types'
 import { photoTurn } from '../queue'
-import { STAGES } from '../stages'
+import { ROOMS, STAGES } from '../stages'
 
 // Photos the agent (src/agent/) found in 플로우, with the AI's answers and the list each was sorted into. They can show
 // customers' details, so only signed-in staff see them (never the website's key), and opening them goes in the 접속 기록.
@@ -174,7 +174,7 @@ export const IncomingPhotos: CollectionConfig = {
     },
     { name: 'building', label: '건물을 찍은 사진인가요?', type: 'select', options: [{ label: '예', value: 'yes' }, { label: '아니요', value: 'no' }, UNSURE] },
     { name: 'finished', label: '사진에 보이는 곳이 다 끝났나요?', type: 'select', options: [{ label: '완공', value: 'finished' }, { label: '공사 과정', value: 'progress' }, UNSURE], admin: { description: '남은 일이 하나도 없을 때만 완공입니다. 보호 필름, 공구, 자재, 비계가 보이면 공사 과정입니다.' } },
-    { name: 'shows', label: '어디인가요?', type: 'select', options: [...['외관', '거실·주방', '방', '욕실', '그 밖의 실내'].map(v => ({ label: v, value: v })), UNSURE], admin: { condition: data => data?.finished === 'finished' } },
+    { name: 'shows', label: '어디인가요?', type: 'select', options: [...ROOMS.map(v => ({ label: v, value: v })), UNSURE], admin: { condition: data => data?.finished === 'finished' } },
     { name: 'stage', label: '공정 단계', type: 'select', options: [...STAGES.map(([value, label]) => ({ value, label })), UNSURE, { label: '없음', value: 'none' }], admin: { condition: data => data?.finished === 'progress' } },
     { name: 'clear', label: '홈페이지에 쓸 만큼 또렷한가요?', type: 'select', options: [{ label: '예', value: 'yes' }, { label: '아니요', value: 'no' }] },
     // Lets staff save when every answer is already right: the 저장 button stays off until something changes.

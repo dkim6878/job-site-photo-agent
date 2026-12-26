@@ -4,4 +4,7 @@ export const STAGES = [
   ['interior', '내장'], ['tile', '타일·도기'], ['finish', '도배·마루'], ['lighting', '조명·가구'], ['cleanup', '마무리·청소'],
 ] as const
 
+/** The 분류 of a finished photo (collections/Media.ts), and what the photo agent asks the AI to choose from. */
+export const ROOMS = ['외관', '거실·주방', '방', '욕실', '그 밖의 실내'] as const
+
 export type StageValue = (typeof STAGES)[number][0]

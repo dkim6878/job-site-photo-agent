@@ -29,7 +29,7 @@ flowchart TD
     I --> J[A person publishes]
 ```
 
-![The staff screen: photos sorted into lists, four finished ones ticked and ready to go into a website draft](docs/staff-screen.png)
+![The staff screen: photos sorted into lists, each with a menu for what it shows, and four finished ones ticked and ready to go into a website draft](docs/staff-screen.png)
 
 *The staff screen, in Korean. Drawings stand in for the photos, because the real ones show customers' homes.*
 
@@ -37,6 +37,7 @@ flowchart TD
 - **Code decides what happens next,** in a fixed order, so the same answers always lead to the same place ([`rules.ts`](src/agent/rules.ts)).
 - **It only reads from Flow.** It never posts, changes or deletes anything there.
 - **It picks up where it stopped.** Each photo is written down before anything is done with it, so an outage or a restart doesn't lose any ([`round.ts`](src/agent/round.ts)). If nothing has worked for a day, it e-mails the company.
+- **Staff correct it from the list.** Under each photo is a menu for what it shows, and picking an answer saves it. A click on the photo opens it full size ([`IncomingGrid.tsx`](src/components/IncomingGrid.tsx)).
 - **What a person looked at is what goes in.** Before a photo goes into a draft, the program downloads the original again and checks that it's the same file, and that nobody changed the entry in the meantime ([`approve.ts`](src/agent/approve.ts)).
 
 ## How accurate it is
@@ -58,7 +59,7 @@ Each photo went in as a 1,280-pixel copy, with no text about it and the effort s
 What that led to:
 
 - **It runs on Sonnet.** It scored about the same as Opus on the parts that are switched on, for 60% of the price. Haiku is far cheaper, but it called more finished rooms unfinished, where the others more often said they couldn't tell.
-- **Build stages are switched off.** The AI's answer isn't used, and staff pick the stage.
+- **Build stages are switched off.** The AI's answer isn't used, and staff pick the stage from the menu.
 - **It leans towards "unfinished".** It finds only about half of the finished photos by itself. Most of the ones it misses still reach the website list, but tagged as work in progress, so a person has to notice and correct them. A rewritten question did worse on the practice photos (14 of 20 finished ones found, against 16), so the old wording stayed.
 - **A photo that looks finished on a site still being built always waits for a person,** whatever the AI says.
 
@@ -70,6 +71,20 @@ Reasons not to read too much into this:
 - The three models are close enough that another set of photos could reorder them.
 
 In a run of the whole process with 12 real photos, set up as a finished site, all 12 were sorted within about a minute. Of five finished ones, it got three right, called one unfinished and left one for a person. It called all five unfinished ones unfinished, though it held two of them back because it flagged workers' faces, and it kept out both 3D renders.
+
+## Does it save time?
+
+I had a script do the same job both ways, on real photos in a practice copy of the admin: pick 6 photos out of 20, tag them and put them in a site's draft. It counted the clicks a person would need.
+
+| | By hand | First version | Now |
+|---|---|---|---|
+| Clicks | 35 | 39 to 40 | 26 |
+
+The first version took more clicks than doing it by hand, because each photo had to be opened, tagged and saved on its own page. That's why the menu under each photo exists.
+
+In time, I project about 80 seconds with the agent, against 98 to 148 by hand: 19 to 46% less. The low end is someone who skims small previews, and the high end is someone who opens all 20.
+
+That's an estimate, and **no person has timed the whole job yet**. It adds up [standard times](https://en.wikipedia.org/wiki/Keystroke-level_model) for clicking and deciding (typically off by about 21%), the waits the script measured, and my own pace when I labelled photos, 3.3 seconds each. It leaves out finding and downloading the photos in Flow, which the agent is meant to take over.
 
 ## What isn't tested
 
@@ -99,7 +114,7 @@ The company's website and its staff admin are private, so this is only the agent
 | [`src/agent/round.ts`](src/agent/round.ts), [`timer.ts`](src/agent/timer.ts), [`mail.ts`](src/agent/mail.ts) | One round of work, when it runs, and its e-mails |
 | [`src/agent/approve.ts`](src/agent/approve.ts) | Putting approved photos in a draft |
 | [`src/collections`](src/collections), [`src/components`](src/components) | What's stored, and the staff screens (in Korean) |
-| [`in-the-admin/check-agent.ts`](in-the-admin/check-agent.ts) | 110 checks of the whole process, with the stand-in Flow and a made-up AI |
+| [`in-the-admin/check-agent.ts`](in-the-admin/check-agent.ts) | 112 checks of the whole process, with the stand-in Flow and a made-up AI |
 
 The test photos aren't here because they show customers' homes.
 
@@ -109,7 +124,7 @@ Needs Node.js 22.13 or newer.
 
 ```bash
 npm install
-npm test       # 56 tests, no key needed
+npm test       # 57 tests, no key needed
 ```
 
 To try it on your own photos, sign in with `ant auth login` or set `ANTHROPIC_API_KEY` ([how to install `ant`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)). The photos are sent to Anthropic, and each costs about a cent.

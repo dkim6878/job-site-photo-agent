@@ -86,12 +86,6 @@ In time, I project about 80 seconds with the agent, against 98 to 148 by hand: 1
 
 That's an estimate. It adds up [standard times](https://en.wikipedia.org/wiki/Keystroke-level_model) for clicking and deciding (typically off by about 21%), the waits the script measured, and my own pace when I labelled photos, 3.3 seconds each. It leaves out finding and downloading the photos in Flow, which the agent is meant to take over.
 
-## What isn't tested
-
-- **The real Flow.** The company's key hasn't been issued yet. It's been tested against a [stand-in](tools/flow_standin.mjs) made from Flow's documentation, and what the documentation leaves open is listed at the top of that file.
-- **Faces, number plates, addresses and paperwork.** The AI warns about them, but nobody has labelled which photos really have them, so I can't say how many it misses. The screen says so, and staff have to confirm they've looked, at full size if they need to, before a photo goes into a draft.
-- **Which room it is, and whether a photo is clear enough.** Nobody has labelled those either. Staff see both and can correct them.
-
 ## Where the photos go
 
 Small copies, with the location data taken out, go to Anthropic to be looked at. They're also kept on the company's server for a year, for logged-in staff only. An approved photo goes into the website's photo storage at once. It isn't on any page until someone publishes the draft, but anyone with its exact address could open it, and the confirmation says so.

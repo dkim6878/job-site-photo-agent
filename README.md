@@ -84,7 +84,7 @@ The first version took more clicks than doing it by hand, because each photo had
 
 In time, I project about 80 seconds with the agent, against 98 to 148 by hand: 19 to 46% less. The low end is someone who skims small previews, and the high end is someone who opens all 20.
 
-That's an estimate, and **no person has timed the whole job yet**. It adds up [standard times](https://en.wikipedia.org/wiki/Keystroke-level_model) for clicking and deciding (typically off by about 21%), the waits the script measured, and my own pace when I labelled photos, 3.3 seconds each. It leaves out finding and downloading the photos in Flow, which the agent is meant to take over.
+That's an estimate. It adds up [standard times](https://en.wikipedia.org/wiki/Keystroke-level_model) for clicking and deciding (typically off by about 21%), the waits the script measured, and my own pace when I labelled photos, 3.3 seconds each. It leaves out finding and downloading the photos in Flow, which the agent is meant to take over.
 
 ## What isn't tested
 

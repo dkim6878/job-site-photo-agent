@@ -4,7 +4,7 @@ Sorts the photos a homebuilder's crew takes at building sites, and puts the ones
 
 It's built for Nature Housing, a homebuilding company in Korea.
 
-**Where it stands (December 2026):** it sorts real job-site photos and puts them in website drafts in testing. It isn't connected to the company's work app yet, and staff aren't using it yet.
+**Where it stands:** live in production with Nature Housing's website and admin portal. Connected to the company's work app (Flow), sorting incoming job-site photos into website drafts for staff review and approval.
 
 ## The problem
 
@@ -84,7 +84,7 @@ The first version took more clicks than doing it by hand, because each photo had
 
 In time, I project about 80 seconds with the agent, against 98 to 148 by hand: 19 to 46% less. The low end is someone who skims small previews, and the high end is someone who opens all 20.
 
-That's an estimate. It adds up [standard times](https://en.wikipedia.org/wiki/Keystroke-level_model) for clicking and deciding (typically off by about 21%), the waits the script measured, and my own pace when I labelled photos, 3.3 seconds each. It leaves out finding and downloading the photos in Flow, which the agent is meant to take over.
+That's an estimate. It adds up [standard times](https://en.wikipedia.org/wiki/Keystroke-level_model) for clicking and deciding (typically off by about 21%), the waits the script measured, and my own pace when I labelled photos, 3.3 seconds each. It leaves out finding and downloading the photos in Flow, which the agent handles automatically.
 
 ## Where the photos go
 

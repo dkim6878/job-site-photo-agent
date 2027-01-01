@@ -8,7 +8,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useState } from 'react'
 
-import { answersFor, canApprove, CHOICES, choiceOf, inWords } from '../agent/rules'
+import { answersFor, canApprove, CHOICES, choiceOf, editsInWords, inWords } from '../agent/rules'
 import type { Trust } from '../agent/settings'
 import type { IncomingPhoto } from '../payload-types'
 
@@ -93,7 +93,7 @@ export function IncomingGrid({ sites, counts, trust }: { sites: { id: string; na
           </select>
         </label>
       </div>
-      {!trust.warnings && <p className="nh-incoming__note">AI가 얼굴, 차량 번호, 주소, 서류를 놓칠 수 있습니다. 쓰기 전에 사진을 눌러 원본 크기로 직접 확인해 주세요.</p>}
+      {!trust.warnings && <p className="nh-incoming__note">AI가 찾은 얼굴, 차량 번호, 주소는 가려 두었지만 놓친 것이 있을 수 있습니다. 쓰기 전에 사진을 눌러 원본 크기로 직접 확인해 주세요.</p>}
       <ul className="nh-incoming__tiles">
         {photos.map(photo => {
           const name = sites.find(s => s.id === photo.site)?.name ?? '현장 없음'
@@ -110,6 +110,7 @@ export function IncomingGrid({ sites, counts, trust }: { sites: { id: string; na
                   {CHOICES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
               ) : <span>{inWords(photo)}</span>}
+              {editsInWords(photo) && <span>{editsInWords(photo)}</span>}
               {(photo.reason || DONE[photo.list]) && <span className="nh-incoming__reason">{photo.reason || DONE[photo.list]}</span>}
               <div>
                 {waits && (

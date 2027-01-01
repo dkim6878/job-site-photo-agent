@@ -4,21 +4,24 @@ import path from 'node:path'
 import sharp from 'sharp'
 
 import { heicToJpeg, MAX_PIXELS, oneConversion } from '../heic'
+import { type Edits, isEdited, withEdits } from './edits'
 
-// The photo agent's own small copy of each 플로우 photo: what the AI is shown and what staff see until they approve one.
+// The photo agent's own small copy of each 플로우 photo: what the AI is shown and, with its edits (agent/edits.ts) made,
+// what staff see until they approve one.
 
 // By content, not by name: HEIC and AVIF files both start with an `ftyp` box naming what they can be read as, and sharp
 // reads AVIF itself.
 export const isHeic = (data: Buffer) => data.toString('latin1', 4, 8) === 'ftyp' && !/avi[fs]/.test(data.toString('latin1', 8, Math.min(data.readUInt32BE(0), 64)))
 
-/** Upright, at most `size` px on the long side, WebP, with the camera's hidden information (such as the location) left out. */
-export const smallCopy = (original: Buffer, size = 1280): Promise<Buffer> =>
-  oneConversion(async () =>
-    sharp(isHeic(original) ? await heicToJpeg(original) : original, { limitInputPixels: MAX_PIXELS })
+/** Upright, at most `size` px on the long side, WebP, with the camera's hidden information (such as the location) left
+ *  out, and with `edits` made if there are any. */
+export const smallCopy = (original: Buffer, size = 1280, edits?: Edits, quality = 80): Promise<Buffer> =>
+  oneConversion(async () => {
+    const photo = sharp(isHeic(original) ? await heicToJpeg(original) : original, { limitInputPixels: MAX_PIXELS })
       .autoOrient()
       .resize({ width: size, height: size, fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 80 })
-      .toBuffer())
+    return (edits && isEdited(edits) ? await withEdits(photo, edits) : photo).webp({ quality }).toBuffer()
+  })
 
 // The copies are kept on this computer's own disk, never in S3 or admin/media/, where anyone with a photo's address can
 // open it. On the server INCOMING_DIR is outside the release folders, so a deploy leaves them alone. Named by the

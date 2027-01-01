@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { Look } from './look'
-import { answersFor, answersOf, canApprove, CHOICES, choiceOf, inWords, lookOf, sortPhoto, suggestSite, tagsOf } from './rules'
+import { afterBlurring, answersFor, answersOf, canApprove, CHOICES, choiceOf, couldBeUsed, editsInWords, inWords, lookOf, sortPhoto, suggestSite, tagsOf } from './rules'
 
 const trust = { candidates: true, warnings: true, stages: true }
 const bathroom: Look = { building: 'yes', finished: 'finished', shows: '욕실', stage: 'none', warnings: [], clear: true }
@@ -74,4 +74,23 @@ test('a photo can be approved from 홈페이지 후보, or from 확인 필요 on
   assert.equal(canApprove({ list: 'check', reason: 'AI가 확신하지 못함' }, off), false)
   for (const list of ['kept', 'waiting', 'used', 'skipped', 'old', 'same'])
     for (const trust of [on, off]) assert.equal(canApprove({ list, reason: '' }, trust), false, list)
+})
+
+test('a face that is blurred no longer keeps a photo out, and one that no box was given for still does', () => {
+  const box = { left: 0.1, top: 0.1, right: 0.2, bottom: 0.2 }, seen: Look = { ...bathroom, warnings: ['face', 'plate'] }
+  assert.equal(sortPhoto(afterBlurring(seen, [{ what: 'face', ...box }, { what: 'plate', ...box }]), done, trust).list, 'candidate')
+  assert.deepEqual(sortPhoto(afterBlurring(seen, [{ what: 'face', ...box }]), done, trust), { list: 'kept', reason: '차량 번호가 보임' })
+  assert.deepEqual(seen.warnings, ['face', 'plate'], "the AI's own answer is kept as it was")
+})
+
+test('only a photo that could be used is looked at again', () => {
+  assert.ok(couldBeUsed({ ...bathroom, warnings: ['face', 'address'] }) && couldBeUsed({ ...bathroom, building: 'unsure' }))
+  for (const look of [{ ...bathroom, building: 'no' as const }, { ...bathroom, clear: false }, { ...bathroom, warnings: ['paperwork' as const] }]) assert.equal(couldBeUsed(look), false)
+})
+
+test('a tile says what was done to its photo', () => {
+  const box = { left: 0, top: 0, right: 1, bottom: 1 }
+  assert.equal(editsInWords({ blurs: [{ what: 'face', ...box }, { what: 'face', ...box }, { what: 'address', ...box }], tilt: -2 }), '얼굴, 주소 가림 · 기울기 바로잡음')
+  assert.equal(editsInWords({ blurs: null, tilt: null }), '')
+  assert.equal(editsInWords({ blurs: [], tilt: 0 }), '')
 })

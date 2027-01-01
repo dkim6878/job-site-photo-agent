@@ -36,6 +36,7 @@ const { FIRST, work } = await import('../src/agent/timer')
 const { mailAlarm } = await import('../src/agent/mail')
 const { purgeOld } = await import('../src/site')
 type Look = import('../src/agent/look').Look
+type Blur = import('../src/agent/edits').Blur
 type Row = import('../src/payload-types').IncomingPhoto
 
 let failed = 0
@@ -59,8 +60,10 @@ check('scripts: starting Payload sends 플로우 nothing, and does not start the
 const PROGRESS: Look = { building: 'yes', finished: 'progress', shows: 'unsure', stage: 'tile', warnings: [], clear: true }
 let answer: Look | null = PROGRESS, broken: (() => Error) | null = null, asked = 0
 const ask = async () => { asked++; if (broken) throw broken(); return { look: answer, cost: 0 } }
+let places: Blur[] | null = [], searched: Buffer[] = []
+const find = async (photo: Buffer) => { searched.push(photo); return { blurs: places, cost: 0 } }
 const flow = flowClient('standin-key', standin.url, 0)   // no pause between requests: only the real 플로우 has a limit
-const round = (more: { full?: boolean; now?: Date; workFor?: number } = {}) => runRound(payload, { flow, ask, full: false, ...more })
+const round = (more: { full?: boolean; now?: Date; workFor?: number } = {}) => runRound(payload, { flow, find, ask, full: false, ...more })
 
 let colour = 0
 const picture = async (name = 'IMG_1.jpg') => {
@@ -155,7 +158,7 @@ let oldPost!: ReturnType<typeof state.addPost>
 
   const twin = await picture(), twins = state.addPost(b.projectId, [twin, twin])
   let failOnce = true
-  await runRound(payload, { flow, full: false, ask: async () => { if (failOnce) { failOnce = false; throw new Error('no answer') } return ask() } })
+  await runRound(payload, { flow, find, full: false, ask: async () => { if (failOnce) { failOnce = false; throw new Error('no answer') } return ask() } })
   await round(); await round()
   const pair = (await rows(b.projectId)).filter(r => twins.images.includes(r.attachId)).map(r => r.list).sort().join()
   check('repeats: two of the same while the AI stops for one: one is sorted, the other noted as the same', pair === 'candidate,same', pair)
@@ -286,7 +289,7 @@ let oldPost!: ReturnType<typeof state.addPost>
   check('a full round that read everything is noted', await fullAt() !== lastFull)
   const noList = { ...flow, projects: async () => { throw new FlowError('shape', 'no projects') } }
   state.addPost(d.projectId, await pictures(1))
-  const listless = await runRound(payload, { flow: noList, ask, full: true })
+  const listless = await runRound(payload, { flow: noList, find, ask, full: true })
   check('the list of projects cannot be read: the connected ones still are', listless.sorted === 1 && !listless.ok, listless)
 
   // ── The daily limit ──
@@ -321,7 +324,7 @@ let oldPost!: ReturnType<typeof state.addPost>
   answer = { ...PROGRESS, finished: 'finished', shows: '욕실', stage: 'none' }
   state.addPost(p.projectId, await pictures(2))
   let first = true
-  await runRound(payload, { flow, full: false, ask: async () => { if (first) await api('PATCH', `/flow-projects/${p.row.id}`, { site: done.id }); first = false; return ask() } })
+  await runRound(payload, { flow, find, full: false, ask: async () => { if (first) await api('PATCH', `/flow-projects/${p.row.id}`, { site: done.id }); first = false; return ask() } })
   answer = PROGRESS
   const after = await rows(p.projectId)
   check('connected to another site mid-round: the one being looked at and those to come are sorted for that one', after.length === 2 && after.every(r => r.site === done.id && r.list === 'candidate'), after.map(r => [r.site === done.id, r.list, r.reason]))
@@ -335,7 +338,7 @@ let oldPost!: ReturnType<typeof state.addPost>
   const post = state.addPost(q.projectId, await pictures(2), { at: new Date(Date.now() - 5 * 60_000) })
   let first = true
   const slow = { ...flow, photos: async (id: string, whole: boolean) => { const found = await flow.photos(id, whole); if (first) await api('PATCH', `/flow-projects/${q.row.id}`, { site: null }); if (first) await api('PATCH', `/flow-projects/${q.row.id}`, { site: right.id }); first = false; return found } }
-  await runRound(payload, { flow: slow, ask, full: false })
+  await runRound(payload, { flow: slow, find, ask, full: false })
   const none = await rows(q.projectId)
   await round()
   const after = await rows(q.projectId)
@@ -371,7 +374,7 @@ let oldPost!: ReturnType<typeof state.addPost>
     if (id === next.postId) await api('PATCH', `/flow-projects/${q.row.id}`, { site: wrong.id })
     return found
   } }
-  const halfRead = await runRound(payload, { flow: oddFlow, ask, full: true })
+  const halfRead = await runRound(payload, { flow: oddFlow, find, ask, full: true })
   check('a post that cannot be read, and then the project is moved: the round is not called a success', !halfRead.ok && !of(await rows(q.projectId), next.images[0]), halfRead)
   await api('PATCH', `/flow-projects/${q.row.id}`, { site: right.id }); await round({ full: true })
 
@@ -592,7 +595,7 @@ let oldPost!: ReturnType<typeof state.addPost>
   check('a repeat of a photo that stays behind in the old draft is opened and sorted for the new site', asRepeat === 'same' && unopened?.list === 'waiting' && !unopened.hash && onItsOwn?.list === 'candidate' && onItsOwn.site === away.id && Boolean(await readCopy(onItsOwn.id)), [asRepeat, unopened?.list, Boolean(unopened?.hash), onItsOwn?.list])
   // Moved, while the AI looks at it, to a site that has the same picture already.
   const known = state.addPost(g.projectId, [{ name: 'IMG_8.jpg', bytes: state.files.get(bath.attachId)!.bytes }])
-  await runRound(payload, { flow, full: false, ask: async () => { await api('PATCH', `/flow-projects/${g.row.id}`, { site: g.site.id }); return { look: BATH, cost: 0 } } })
+  await runRound(payload, { flow, find, full: false, ask: async () => { await api('PATCH', `/flow-projects/${g.row.id}`, { site: g.site.id }); return { look: BATH, cost: 0 } } })
   check('moved, while the AI looks at it, to a site that has it already: noted as the same', of(await rows(g.projectId), known.images[0])?.list === 'same', of(await rows(g.projectId), known.images[0])?.list)
   await api('PATCH', `/flow-projects/${g.row.id}`, { site: g.site.id })
   check('two presses at once: one photo', both.map(b => b.json?.added).sort().join() === '0,1' && await photos() === had + 1 && await shownNow() === base + 1, both.map(b => b.json))
@@ -748,6 +751,63 @@ let oldPost!: ReturnType<typeof state.addPost>
   check('site deleted: refused with a message', deleted.json?.added === 0 && deleted.json.problems.length === 1, deleted.json)
 }
 
+// ── Blurred and straightened ──
+{
+  // A house front leaning 3 degrees to the right, with fine stripes where a face and a plate would be.
+  const front = async (shade: string) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1800"><defs><pattern id="s" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="8" height="16" fill="#000"/><rect x="8" width="8" height="16" fill="#fff"/></pattern></defs>
+    <rect width="2400" height="1800" fill="${shade}"/><g transform="rotate(3 1200 900)">${[120, 600, 1560, 2040].map(x => `<rect x="${x}" y="240" width="240" height="1280" fill="#345"/>`).join('')}</g><rect x="1080" y="780" width="240" height="240" fill="url(#s)"/></svg>`)).jpeg({ quality: 95 }).toBuffer()
+  const face: Blur = { what: 'face', left: 0.45, top: 780 / 1800, right: 0.55, bottom: 1020 / 1800 }
+  /** How striped the middle of a picture still is. */
+  const middle = async (data: Buffer) => {
+    const { width, height } = await sharp(data).metadata(), size = Math.round(width / 16)
+    return (await sharp(await sharp(data).extract({ left: Math.round((width - size) / 2), top: Math.round((height - size) / 2), width: size, height: size }).png().toBuffer()).stats()).channels[0].stdev
+  }
+  const k = await project('점검 거', undefined, 'done')
+  const BATH: Look = { ...PROGRESS, finished: 'finished', shows: '욕실', stage: 'none' }
+  const post = async (look: Look, boxes: Blur[] | null, shade: string) => {
+    answer = look; places = boxes; searched = []
+    const { images } = state.addPost(k.projectId, [{ name: 'IMG_9.jpg', bytes: await front(shade) }]); await round()
+    answer = PROGRESS; places = []
+    return of(await rows(k.projectId), images[0])!
+  }
+  const again = async (id: string) => payload.findByID({ collection: 'incoming-photos', id, depth: 0 })
+
+  const seen = await post({ ...BATH, warnings: ['face'] }, [face], '#cdb')
+  check('blurring: a photo with a face becomes a candidate once the face has a box', seen.list === 'candidate' && !seen.warnings?.length && (seen.blurs as Blur[])?.length === 1 && (seen.firstAnswer as Look | null)?.warnings.join() === 'face', seen)
+  check('straightening: its slant is measured', Math.abs((seen.tilt ?? 0) - 3) <= 0.5, seen.tilt)
+  check('blurring: the AI looked for things to blur in a larger copy', searched.length === 1 && (await sharp(searched[0]).metadata()).width === 1900)
+  const untouched = (await readCopy(seen.id))!, copy = (await api('GET', `/incoming-photos/${seen.id}/copy`)).bytes!, large = (await api('GET', `/incoming-photos/${seen.id}/large`)).bytes!
+  const striped = await Promise.all([untouched, copy, large].map(middle))
+  check('blurring: staff see it blurred, small and large', striped[0] > 60 && striped[1] < 15 && striped[2] < 15, striped)
+  const widths = await Promise.all([copy, large].map(async data => (await sharp(data).metadata()).width))
+  check('straightening: staff see it trimmed', widths[0] < 1280 && widths[0] > 1100 && widths[1] < 2400 && widths[1] > 2100, widths)
+  const added = await api('POST', '/incoming-photos/approve', { ids: [seen.id], confirmed: true }), inMedia = await payload.findByID({ collection: 'media', id: (await again(seen.id)).photo as string, depth: 0 })
+  const files = [inMedia.filename!, ...Object.values(inMedia.sizes ?? {}).flatMap(size => size?.filename ?? [])]
+  const inFiles = await Promise.all(files.map(async name => middle(readFileSync(path.join(media.staticDir!, name)))))
+  check('blurring: every file put in 사진 보관함 is blurred', added.json?.added === 1 && files.length > 1 && inFiles.every(s => s < 15), inFiles)
+  check('straightening: and is the picture staff saw', inMedia.width === widths[1], [inMedia.width, widths[1]])
+
+  const half = await post({ ...BATH, warnings: ['face', 'plate'] }, [face], '#cda')
+  check('blurring: something seen that no box was given for keeps the photo out', half.list === 'kept' && half.warnings?.join() === 'plate', half)
+  const missed = await post(BATH, [face], '#cd9')
+  check('blurring: a face only the second look finds is blurred too', missed.list === 'candidate' && (missed.blurs as Blur[])?.length === 1, missed)
+
+  const silent = await post(BATH, null, '#cd8'), warned = await post({ ...BATH, warnings: ['face'] }, null, '#cd7')
+  check('blurring: with no answer about it, a person looks', silent.list === 'check' && warned.list === 'check', [silent.list, warned.list])
+  await api('PATCH', `/incoming-photos/${silent.id}`, answersFor('finished:욕실')); await api('PATCH', `/incoming-photos/${warned.id}`, answersFor('finished:욕실'))
+  check('blurring: and can use it, unless the first look saw a face', (await again(silent.id)).list === 'candidate' && (await again(warned.id)).list === 'kept')
+
+  await api('PATCH', `/incoming-photos/${missed.id}`, { tilt: 0, blurs: [] })
+  const turned = await again(missed.id), asTaken = (await api('GET', `/incoming-photos/${missed.id}/copy`)).bytes!
+  check('straightening: staff can undo it, but not the blurring', turned.tilt === 0 && (turned.blurs as Blur[])?.length === 1 && (await sharp(asTaken).metadata()).width === 1280 && await middle(asTaken) < 15, turned)
+  check('straightening: too large an angle is refused', (await api('PATCH', `/incoming-photos/${missed.id}`, { tilt: 30 })).status === 400)
+
+  for (const [look, shade] of [[{ ...BATH, building: 'no' }, '#cd6'], [{ ...BATH, clear: false }, '#cd5'], [{ ...BATH, warnings: ['paperwork'] }, '#cd4']] as [Look, string][]) {
+    const out = await post(look, [face], shade)
+    check(`blurring: not asked about a photo that is kept out (${out.reason})`, out.list === 'kept' && searched.length === 0 && !(out.blurs as Blur[])?.length, out)
+  }
+}
+
 // ── The two e-mails ──
 {
   const sent: { to: unknown; subject: string; text: string }[] = []
@@ -755,7 +815,7 @@ let oldPost!: ReturnType<typeof state.addPost>
   process.env.ALERT_EMAILS = 'office@example.com'
   const n = await project('점검 타')
   const morning = (day: number) => new Date(`2027-06-0${day}T08:05:00+09:00`)
-  const turn = async (day: number) => { await work(payload, await payload.findGlobal({ slug: 'agent-state' }), { flow, ask, now: morning(day) }); return sent.splice(0) }
+  const turn = async (day: number) => { await work(payload, await payload.findGlobal({ slug: 'agent-state' }), { flow, ask, find, now: morning(day) }); return sent.splice(0) }
   await payload.updateGlobal({ slug: 'agent-state', data: { startedAt: morning(1).toISOString(), lastSummaryAt: null } })
   state.addPost(n.projectId, await pictures(3))
   const veryFirst = await turn(1), then = (await rows(n.projectId)).map(r => r.lookedAt)

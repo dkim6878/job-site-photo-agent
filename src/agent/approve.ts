@@ -7,10 +7,11 @@ import { MAX_PHOTOS } from '../collections/Sites'
 import type { IncomingPhoto, Media, Site } from '../payload-types'
 import { oneAtATime, photoTurn } from '../queue'
 import { STAGES } from '../stages'
-import { isHeic } from './copies'
+import { isHeic, smallCopy } from './copies'
+import { isEdited } from './edits'
 import type { Flow } from './flow'
 import { BadPhoto, fetchOriginal } from './round'
-import { canApprove, inWords, lookOf, tagsOf } from './rules'
+import { canApprove, editsOf, inWords, lookOf, tagsOf } from './rules'
 import { AGENT } from './settings'
 
 // 홈페이지 초안에 넣기: puts photos a person has looked at in 사진 보관함, full size, and at the end of 보이는 사진 in their
@@ -144,17 +145,19 @@ async function changedSince(payload: Payload, photos: IncomingPhoto[]): Promise<
 }
 
 async function upload(req: PayloadRequest, flow: Flow, site: Site, photo: IncomingPhoto): Promise<Media> {
-  const data = await fetchOriginal(flow, photo), hash = sha256(data)
+  const original = await fetchOriginal(flow, photo), hash = sha256(original), edits = editsOf(photo)
   if (hash !== photo.hash) throw new BadPhoto('확인한 사진과 같은 파일인지 알 수 없음')   // changed in 플로우, or never opened
+  // Blurred and straightened just as staff saw it, as large as 사진 보관함 keeps photos.
+  const data = isEdited(edits) ? await smallCopy(original, 3840, edits, 95) : original
   if ((await changedSince(req.payload, [photo])).length) throw new BadPhoto(CHANGED)   // now: from the next step on, anyone with its address can open it
   const { area, stage } = tagsOf(lookOf(photo))
   // 플로우's own file name could hold a customer's name, and this one is part of a public address. The ending only tells
   // an iPhone photo apart, which is turned into JPEG first (collections/Media.ts); every upload is then saved as WebP.
-  const name = `flow-${hash.slice(0, 12)}.${isHeic(data) ? 'heic' : 'jpg'}`
+  const [ending, mimetype] = isEdited(edits) ? ['webp', 'image/webp'] : isHeic(data) ? ['heic', 'image/heic'] : ['jpg', 'image/jpeg']
   return req.payload.create({
     collection: 'media', depth: 0, req,
     data: { alt: `${nameOf(site)} ${STAGES.find(([value]) => value === stage)?.[1] ?? area}`, area: area as never, stage, folder: await folder(req, ['시공 현장', [nameOf(site), site.slug].filter(Boolean).join(' · '), area]) },
-    file: { data, name, mimetype: isHeic(data) ? 'image/heic' : 'image/jpeg', size: data.length },
+    file: { data, name: `flow-${hash.slice(0, 12)}.${ending}`, mimetype, size: data.length },
   })
 }
 

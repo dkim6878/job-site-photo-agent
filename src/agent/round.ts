@@ -6,9 +6,10 @@ import { listFor } from '../collections/IncomingPhotos'
 import type { FlowProject, IncomingPhoto } from '../payload-types'
 import { photoTurn } from '../queue'
 import { saveCopy, smallCopy } from './copies'
+import { tiltOf } from './edits'
 import { FlowError, type Flow, type FlowPost } from './flow'
-import { isPhotoError, type Asker } from './look'
-import { answersOf } from './rules'
+import { type Asker, CLOSER, type Finder, isPhotoError } from './look'
+import { afterBlurring, answersOf, couldBeUsed } from './rules'
 import { AGENT } from './settings'
 
 // One round of the photo agent: find new photos in 플로우, keep a private copy, ask the AI, sort. It can stop anywhere
@@ -21,7 +22,7 @@ const WORK_FOR = 8 * 60_000   // then the round ends, so new photos, the e-mails
 const DAY = 24 * 3600_000
 const byProgram = { context: { agent: true }, depth: 0 } as const
 
-type Using = { flow: Flow; ask: Asker; full: boolean; now?: Date; workFor?: number }
+type Using = { flow: Flow; ask: Asker; find: Finder; full: boolean; now?: Date; workFor?: number }
 
 /** Something wrong with this one photo, however well 플로우 and the AI are working. The message is what staff read. */
 export class BadPhoto extends Error {}
@@ -30,7 +31,7 @@ const isFlow = (error: unknown, ...kinds: FlowError['kind'][]) => error instance
 
 /** `full` reads every post and comment again, for photos added to old posts, and refreshes the list of projects.
  *  `ok` is false if any connected project, or 플로우 or the AI as a whole, couldn't be read. */
-export async function runRound(payload: Payload, { flow, ask, full, now = new Date(), workFor = WORK_FOR }: Using): Promise<{ added: number; sorted: number; ok: boolean }> {
+export async function runRound(payload: Payload, { flow, ask, find, full, now = new Date(), workFor = WORK_FOR }: Using): Promise<{ added: number; sorted: number; ok: boolean }> {
   const result = { added: 0, sorted: 0, ok: true }
   const remember = (data: { lastFullAt?: string; lastRoundAt?: string }) => payload.updateGlobal({ slug: 'agent-state', data })
   const unreadable = (error: unknown, what: string) => {
@@ -57,7 +58,7 @@ export async function runRound(payload: Payload, { flow, ask, full, now = new Da
       if (errors.length) throw new Error(`${errors.length} unopened photos could not be put back in the queue`)
     }
     if (full && result.ok) await remember({ lastFullAt: now.toISOString() })   // otherwise it is tried again (due in timer.ts)
-    await lookAtWaiting(payload, flow, ask, now, workFor, result)
+    await lookAtWaiting(payload, flow, ask, find, now, workFor, result)
   } catch (error) {
     result.ok = false
     payload.logger.error({ err: error, msg: '사진 정리를 끝내지 못함(다음 차례에 다시 시도)' })
@@ -153,7 +154,7 @@ async function notePhotos(payload: Payload, flow: Flow, project: FlowProject, fu
 }
 
 /** One photo at a time (the server is small), first in, first looked at. */
-async function lookAtWaiting(payload: Payload, flow: Flow, ask: Asker, now: Date, workFor: number, result: { sorted: number; ok: boolean }) {
+async function lookAtWaiting(payload: Payload, flow: Flow, ask: Asker, find: Finder, now: Date, workFor: number, result: { sorted: number; ok: boolean }) {
   const midnight = new Date(`${new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10)}T00:00:00+09:00`)
   const { totalDocs: today } = await payload.count({ collection: 'incoming-photos', where: { lookedAt: { greater_than_equal: midnight.toISOString() } } })
   if (today >= PER_DAY) return
@@ -174,7 +175,7 @@ async function lookAtWaiting(payload: Payload, flow: Flow, ask: Asker, now: Date
   for (const photo of docs) {
     if (Date.now() > until) break
     try {
-      if (await lookAt(payload, flow, ask, now, photo)) worked.ai = true
+      if (await lookAt(payload, flow, ask, find, now, photo)) worked.ai = true
       worked.flow = true
       result.sorted++
       inARow = 0
@@ -198,7 +199,7 @@ async function lookAtWaiting(payload: Payload, flow: Flow, ask: Asker, now: Date
 }
 
 /** True if the AI was asked. */
-async function lookAt(payload: Payload, flow: Flow, ask: Asker, now: Date, photo: IncomingPhoto): Promise<boolean> {
+async function lookAt(payload: Payload, flow: Flow, ask: Asker, find: Finder, now: Date, photo: IncomingPhoto): Promise<boolean> {
   /** Staff can move its project to another site at any time, so the site is read in the turn that uses it. */
   const change = (data: (site: IncomingPhoto['site']) => Promise<Partial<IncomingPhoto>> | Partial<IncomingPhoto>) => photoTurn(async () => {
     const { site } = await payload.findByID({ collection: 'incoming-photos', id: photo.id, depth: 0, select: { site: true } })
@@ -215,8 +216,18 @@ async function lookAt(payload: Payload, flow: Flow, ask: Asker, now: Date, photo
   const copy = await smallCopy(original).catch(() => { throw new BadPhoto('너무 크거나 손상되어 열 수 없는 사진') })
   await saveCopy(photo.id, copy)
   await change(() => ({ hash }))   // now, not with the answers: without it a photo the AI refuses could never be approved (approve.ts)
-  const { look } = await ask(copy).catch((error: unknown) => { throw isPhotoError(error) ? new BadPhoto('AI가 받지 않은 사진') : error })
-  await change(async site => ({ ...(look && answersOf(look, AGENT)), firstAnswer: look, lookedAt: now.toISOString(), ...(await repeats(site) ? { list: 'same' } : await listFor(payload, site, look, false)) }))
+  const refused = (error: unknown) => { throw isPhotoError(error) ? new BadPhoto('AI가 받지 않은 사진') : error }
+  const { look } = await ask(copy).catch(refused)
+  // One that could be used is looked at again, larger, for what has to be blurred. If that gets no answer, a person looks
+  // at the photo, and what the first look saw still counts against it.
+  const wanted = Boolean(look && couldBeUsed(look))
+  const { blurs } = wanted ? await find(await smallCopy(original, CLOSER)).catch(refused) : { blurs: [] }
+  const seen = look && blurs && afterBlurring(look, blurs)
+  await change(async site => ({
+    ...(seen ? answersOf(seen, AGENT) : { warnings: look?.warnings ?? [] }), firstAnswer: look, lookedAt: now.toISOString(),
+    blurs: blurs ?? [], tilt: wanted ? await tiltOf(copy) : 0,
+    ...(await repeats(site) ? { list: 'same' } : await listFor(payload, site, seen, false)),
+  }))
   return true
 }
 

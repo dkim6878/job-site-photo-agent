@@ -1,10 +1,10 @@
 # Job-site photo agent
 
-Sorts the photos a homebuilder's crew takes at building sites, and puts the ones worth showing into website drafts. A person approves every photo first, and nothing is published by the program.
+Sorts the photos a homebuilder's crew takes at building sites, blurs faces, number plates and addresses in them, straightens the ones that lean, and puts the ones worth showing into website drafts. A person approves every photo first, and nothing is published by the program.
 
 It's built for Nature Housing, a homebuilding company in Korea.
 
-**Where it stands:** live in production with Nature Housing's website and admin portal. Connected to the company's work app (Flow), sorting incoming job-site photos into website drafts for staff review and approval.
+**Where it stands:** live in production with Nature Housing's website and admin portal. Connected to the company's work app (Flow), sorting incoming job-site photos into website drafts for staff review and approval. Blurring and straightening were added in January 2027. They're tested, but not on the company's server yet.
 
 ## The problem
 
@@ -18,8 +18,9 @@ The crew shouldn't have to learn anything new. They keep posting where they alwa
 flowchart TD
     A[Crew posts photos in Flow] --> B[Every 10 minutes: find new photos,<br>keep a small private copy]
     B --> C[Claude answers six fixed questions<br>about each photo]
-    C --> D{Plain code sorts it,<br>in this order}
-    D -->|1. a 3D render or no building in it,<br>or a face, number plate, address or paperwork| E[Kept out]
+    C --> K[If it could be used: Claude marks the faces,<br>number plates and addresses, and code<br>blurs them and straightens the photo]
+    K --> D{Plain code sorts it,<br>in this order}
+    D -->|1. a 3D render or no building in it, paperwork,<br>or something private that wasn't blurred| E[Kept out]
     D -->|2. the AI isn't sure, or it looks finished<br>on a site still being built| F[A person checks]
     D -->|3. too blurry or dark| E
     D -->|4. everything else, tagged finished<br>or in progress| G[Could go on the website]
@@ -33,12 +34,14 @@ flowchart TD
 
 *The staff screen, in Korean. Drawings stand in for the photos, because the real ones show customers' homes.*
 
-- **The AI only answers questions.** Is this a real photo of the building? Is what it shows finished? Which room? Which build stage (asked, but not used for now)? Is anything private in view? Is it clear enough? It picks from fixed answers and can't do anything else.
+- **The AI only answers questions.** Is this a real photo of the building? Is what it shows finished? Which room? Which build stage (asked, but not used for now)? Is anything private in view? Is it clear enough? It picks from fixed answers. For a photo that could be used, it's then asked where the faces, number plates and addresses are, and answers with boxes. It can't do anything else.
+- **Code does the editing** ([`edits.ts`](src/agent/edits.ts)). Each box is shrunk to a few dots and stretched back, so what was there is gone and can't be sharpened again. The slant is measured from the upright lines of the building, without AI, and the photo is turned and trimmed so no empty corners show. If the lines don't agree, it's left as it is.
+- **What can't be blurred is kept out.** If the first look saw a face and the second gave no box for any, the photo stays off the website list. Paperwork is never blurred, only kept out.
 - **Code decides what happens next,** in a fixed order, so the same answers always lead to the same place ([`rules.ts`](src/agent/rules.ts)).
 - **It only reads from Flow.** It never posts, changes or deletes anything there.
 - **It picks up where it stopped.** Each photo is written down before anything is done with it, so an outage or a restart doesn't lose any ([`round.ts`](src/agent/round.ts)). If nothing has worked for a day, it e-mails the company.
-- **Staff correct it from the list.** Under each photo is a menu for what it shows, and picking an answer saves it. A click on the photo opens it full size ([`IncomingGrid.tsx`](src/components/IncomingGrid.tsx)).
-- **What a person looked at is what goes in.** Before a photo goes into a draft, the program downloads the original again and checks that it's the same file, and that nobody changed the entry in the meantime ([`approve.ts`](src/agent/approve.ts)).
+- **Staff correct it from the list.** Under each photo is a menu for what it shows, and picking an answer saves it. It says under each photo what was blurred or straightened, and a wrong angle can be set back. A click on the photo opens it full size ([`IncomingGrid.tsx`](src/components/IncomingGrid.tsx)).
+- **What a person looked at is what goes in.** Before a photo goes into a draft, the program downloads the original again, checks that it's the same file, makes the same edits, and checks that nobody changed the entry in the meantime ([`approve.ts`](src/agent/approve.ts)). The original in Flow stays as it was.
 
 ## How accurate it is
 
@@ -70,7 +73,20 @@ Reasons not to read too much into this:
 - 31 of the 149 Flow photos I scored came from the same folder as a practice photo, so they may show the same room.
 - The three models are close enough that another set of photos could reorder them.
 
-In a run of the whole process with 12 real photos, set up as a finished site, all 12 were sorted within about a minute. Of five finished ones, it got three right, called one unfinished and left one for a person. It called all five unfinished ones unfinished, though it held two of them back because it flagged workers' faces, and it kept out both 3D renders.
+In a run of the whole process with 12 real photos, set up as a finished site, all 12 were sorted within about a minute. Of five finished ones, it got three right, called one unfinished and left one for a person. It called all five unfinished ones unfinished, though it held two of them back because it flagged workers' faces, and it kept out both 3D renders. That was before blurring: a photo like those two is now blurred and goes on the list.
+
+### Blurring and straightening
+
+**Blurring,** on 73 of the test photos in which at least one of the three models had flagged a face, number plate or address (Sonnet, after one change to the wording, because it had missed the plate on a digger):
+
+| | Got a box |
+|---|---|
+| Flagged by two or three models | 56 of 56 |
+| Flagged by one model only | 20 of 33 |
+
+Of 12 photos where nothing had been flagged, 11 were left alone. Nobody has marked the faces and plates by hand, so this compares the AI with itself, and something all of them missed wouldn't show up here. That's why a person still opens every photo before it's used. It adds about $8 per 1,000 photos.
+
+**Straightening,** on 69 photos that weren't used to build it: each was measured, turned by a known angle and measured again. Where both measurements were clear, the second was within half a degree of what it should be 39 times out of 44, and within three quarters the other 5. Fewer than half of the photos have lines clear enough to measure. The rest are left as they are, and so is a slant under half a degree or over six.
 
 ## Does it save time?
 
@@ -88,7 +104,7 @@ That's an estimate. It adds up [standard times](https://en.wikipedia.org/wiki/Ke
 
 ## Where the photos go
 
-Small copies, with the location data taken out, go to Anthropic to be looked at. They're also kept on the company's server for a year, for logged-in staff only. An approved photo goes into the website's photo storage at once. It isn't on any page until someone publishes the draft, but anyone with its exact address could open it, and the confirmation says so.
+Small copies, with the location data taken out, go to Anthropic to be looked at, before anything is blurred. One is also kept on the company's server for a year, unblurred, and staff are shown it with the edits made. An approved photo goes, blurred, into the website's photo storage at once. It isn't on any page until someone publishes the draft, but anyone with its exact address could open it, and the confirmation says so.
 
 ## What's here
 
@@ -97,6 +113,7 @@ The company's website and its staff admin are private, so this is only the agent
 | Runs on its own | |
 |---|---|
 | [`src/agent/look.ts`](src/agent/look.ts) | The questions, and the call to Claude |
+| [`src/agent/edits.ts`](src/agent/edits.ts) | Blurring, and measuring and straightening a slant |
 | [`src/agent/rules.ts`](src/agent/rules.ts) | What happens after the AI answers |
 | [`src/agent/flow.ts`](src/agent/flow.ts) | Reading photos out of Flow |
 | [`src/agent/copies.ts`](src/agent/copies.ts) | The small private copies, with the location data taken out |
@@ -108,7 +125,7 @@ The company's website and its staff admin are private, so this is only the agent
 | [`src/agent/round.ts`](src/agent/round.ts), [`timer.ts`](src/agent/timer.ts), [`mail.ts`](src/agent/mail.ts) | One round of work, when it runs, and its e-mails |
 | [`src/agent/approve.ts`](src/agent/approve.ts) | Putting approved photos in a draft |
 | [`src/collections`](src/collections), [`src/components`](src/components) | What's stored, and the staff screens (in Korean) |
-| [`in-the-admin/check-agent.ts`](in-the-admin/check-agent.ts) | 112 checks of the whole process, with the stand-in Flow and a made-up AI |
+| [`in-the-admin/check-agent.ts`](in-the-admin/check-agent.ts) | 128 checks of the whole process, with the stand-in Flow and a made-up AI |
 
 The test photos aren't here because they show customers' homes.
 
@@ -118,10 +135,10 @@ Needs Node.js 22.13 or newer.
 
 ```bash
 npm install
-npm test       # 57 tests, no key needed
+npm test       # 69 tests, no key needed
 ```
 
-To try it on your own photos, sign in with `ant auth login` or set `ANTHROPIC_API_KEY` ([how to install `ant`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)). The photos are sent to Anthropic, and each costs about a cent.
+To try it on your own photos, sign in with `ant auth login` or set `ANTHROPIC_API_KEY` ([how to install `ant`](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)). The photos are sent to Anthropic, and each costs about two cents. The blurred and straightened picture is saved beside the photo.
 
 ```bash
 npm run try -- photo.jpg

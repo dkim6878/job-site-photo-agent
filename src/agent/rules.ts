@@ -1,5 +1,6 @@
 import type { IncomingPhoto } from '../payload-types'
 import { ROOMS, STAGES, type StageValue } from '../stages'
+import type { Blur, Edits } from './edits'
 import type { Look } from './look'
 import type { Trust } from './settings'
 
@@ -9,6 +10,22 @@ import type { Trust } from './settings'
 export type List = 'check' | 'candidate' | 'kept'   // 확인 필요, 홈페이지 후보, 보관
 
 export const WARNING_LABELS: Record<Look['warnings'][number], string> = { face: '얼굴', plate: '차량 번호', address: '주소', paperwork: '서류' }
+
+/** Whether a photo is worth a closer look for things to blur, and straightening. Papers aren't blurred: there is no
+ *  telling what else on them is private. */
+export const couldBeUsed = (look: Look) => look.building !== 'no' && look.clear && !look.warnings.includes('paperwork')
+
+/** The answer once `blurs` have been made: what was seen and is now blurred is no longer a reason to keep the photo out.
+ *  Something seen that no box was given for still is. */
+export const afterBlurring = (look: Look, blurs: Blur[]): Look => ({ ...look, warnings: look.warnings.filter(w => !blurs.some(b => b.what === w)) })
+
+export const editsOf = (photo: Partial<IncomingPhoto>): Edits => ({ blurs: (photo.blurs ?? []) as Blur[], tilt: photo.tilt ?? 0 })
+
+/** What was done to a photo, for its tile: 얼굴, 주소 가림 · 기울기 바로잡음. */
+export function editsInWords(photo: Partial<IncomingPhoto>): string {
+  const { blurs, tilt } = editsOf(photo), what = [...new Set(blurs.map(b => WARNING_LABELS[b.what]))]
+  return [what.length && `${what.join(', ')} 가림`, tilt && '기울기 바로잡음'].filter(Boolean).join(' · ')
+}
 
 export function sortPhoto(look: Look | null, at: { siteDone: boolean; byPerson: boolean }, trust: Trust): { list: List; reason: string } {
   if (!look) return { list: 'check', reason: 'AI가 답하지 못함' }

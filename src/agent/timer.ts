@@ -2,7 +2,7 @@ import { getPayload, type Payload } from 'payload'
 
 import type { AgentState } from '../payload-types'
 import { companyFlow, type Flow } from './flow'
-import { asker, type Asker } from './look'
+import { asker, type Asker, finder, type Finder } from './look'
 import { mailAlarm, mailSummary } from './mail'
 import { runRound } from './round'
 import { AGENT } from './settings'
@@ -36,9 +36,9 @@ export function due(state: State, now: Date): { full: boolean; summary: boolean;
 }
 
 /** One turn: a round, and the morning's summary once it is due. */
-export async function work(payload: Payload, state: State, { flow, ask, now }: { flow: Flow; ask: Asker; now: Date }): Promise<void> {
+export async function work(payload: Payload, state: State, { flow, ask, find, now }: { flow: Flow; ask: Asker; find: Finder; now: Date }): Promise<void> {
   const { full, summary } = due(state, now)
-  await runRound(payload, { flow, ask, full, now })   // the same `now`: what this round sorts belongs to today's summary, not also to tomorrow's
+  await runRound(payload, { flow, ask, find, full, now })   // the same `now`: what this round sorts belongs to today's summary, not also to tomorrow's
   const since = state.lastSummaryAt ? Date.parse(state.lastSummaryAt) : Date.parse(state.startedAt!) - 1   // the very first round is at startedAt itself
   if (summary && await mailSummary(payload, new Date(since))) await payload.updateGlobal({ slug: 'agent-state', data: { lastSummaryAt: now.toISOString() } })
 }
@@ -62,7 +62,7 @@ export async function startAgent(): Promise<void> {
     state = { ...state, triedFullAt }
     if (due(state, now).full) triedFullAt = now.toISOString()
     try {
-      await work(payload, state, { flow: companyFlow(), ask: asker(AGENT.model), now })
+      await work(payload, state, { flow: companyFlow(), ask: asker(AGENT.model), find: finder(AGENT.model), now })
     } finally {
       running = false
     }

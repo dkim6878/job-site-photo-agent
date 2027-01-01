@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import Anthropic from '@anthropic-ai/sdk'
+import sharp from 'sharp'
 
-import { asker, isPhotoError, type Look } from './look'
+import { asker, CLOSER, finder, isPhotoError, type Look } from './look'
 
 const bathroom: Look = { building: 'yes', finished: 'finished', shows: '욕실', stage: 'none', warnings: [], clear: true }
 
@@ -68,4 +69,28 @@ test('an API error is thrown, and only one about the photo itself counts against
     await assert.rejects(asker('claude-opus-5-6', fake(error(status, message)).client)(Buffer.from('x')), e => isPhotoError(e) === aboutPhoto, message)
   }
   assert.equal(isPhotoError(new Error('image')), false)
+})
+
+const photo = await sharp({ create: { width: 1000, height: 500, channels: 3, background: '#888' } }).webp().toBuffer()
+const places = (boxes: unknown, over: object = {}) => answer({ content: [{ type: 'text', text: JSON.stringify({ boxes }) }], ...over })
+
+test('what has to be blurred comes back in parts of the photo, never outside it', async () => {
+  const { client, sent } = fake(places([{ what: 'face', left: 100, top: 50, right: 200, bottom: 150 }, { what: 'plate', left: 900, top: 400, right: 1004, bottom: 500 }]))
+  const { blurs, cost } = await finder('claude-sonnet-5-6', client)(photo)
+  assert.deepEqual(blurs, [{ what: 'face', left: 0.1, top: 0.1, right: 0.2, bottom: 0.3 }, { what: 'plate', left: 0.9, top: 0.8, right: 1, bottom: 1 }])
+  assert.ok(cost > 0)
+  assert.match(sent[0].messages[0].content[1].text, /1000 pixels wide and 500 pixels high/)
+  assert.deepEqual((await finder('claude-sonnet-5-6', fake(places([])).client)(photo)).blurs, [])
+})
+
+test('a broken box, or no answer, is not taken for nothing to blur', async () => {
+  const box = { what: 'face', left: 100, top: 50, right: 200, bottom: 150 }
+  for (const boxes of [null, [null], [{ ...box, right: 100 }], [{ ...box, top: 'x' }], [{ ...box, what: 'paperwork' }], [box, { ...box, left: undefined }], [{ ...box, left: 1200, right: 1300 }]])
+    assert.equal((await finder('claude-sonnet-5-6', fake(places(boxes)).client)(photo)).blurs, null, JSON.stringify(boxes))
+  for (const stop_reason of ['refusal', 'max_tokens']) assert.equal((await finder('claude-sonnet-5-6', fake(places([box], { stop_reason })).client)(photo)).blurs, null)
+})
+
+test('the AI sees the copy it is asked about at its own size', () => {
+  // The limits for Claude 4.7 and later: platform.claude.com/docs/en/build-with-claude/vision-coordinates
+  assert.ok(CLOSER <= 2576 && Math.ceil(CLOSER / 28) ** 2 <= 4784)
 })

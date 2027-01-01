@@ -4,10 +4,11 @@ import { addDataAndFileToRequest, APIError, type CollectionConfig, type Endpoint
 
 import { approve } from '../agent/approve'
 import { readCopy, smallCopy } from '../agent/copies'
+import { isEdited } from '../agent/edits'
 import { companyFlow } from '../agent/flow'
 import type { Look } from '../agent/look'
 import { fetchOriginal, MOST_TRIES } from '../agent/round'
-import { lookOf, sortPhoto, WARNING_LABELS } from '../agent/rules'
+import { editsOf, lookOf, sortPhoto, WARNING_LABELS } from '../agent/rules'
 import { AGENT } from '../agent/settings'
 import { logChanges, logReads } from '../audit'
 import type { IncomingPhoto } from '../payload-types'
@@ -60,13 +61,16 @@ const copy: Endpoint = {
   path: '/:id/copy', method: 'get',
   handler: async req => {
     if (!isStaff(req)) return say('로그인해 주세요.', 401)
-    const data = await readCopy(String(req.routeParams?.id)).catch(() => null)
+    const id = String(req.routeParams?.id), data = await readCopy(id).catch(() => null)
     if (!data) return say('사진이 없습니다.', 404)
-    return picture(data)
+    // As it would go on the website. The copy itself is kept unedited, so an edit can still be changed. (Without req: a
+    // tile in a list isn't someone opening the photo, 접속 기록.)
+    const photo = await req.payload.findByID({ collection: 'incoming-photos', id, depth: 0, select: { blurs: true, tilt: true } })
+    return picture(isEdited(editsOf(photo)) ? await smallCopy(data, 1280, editsOf(photo)) : data)
   },
 }
 
-/** 원본 크기로 보기: as large as 사진 보관함 would make it public (collections/Media.ts), fetched from 플로우 each time. A
+/** 원본 크기로 보기: as large, and with the same edits, as 사진 보관함 would make it public (agent/approve.ts), fetched from 플로우 each time. A
  *  number plate or a document too small to read in the copy can be read here. */
 const large: Endpoint = {
   path: '/:id/large', method: 'get',
@@ -76,7 +80,7 @@ const large: Endpoint = {
     if (!photo?.hash || !process.env.FLOW_API_KEY) return say('사진이 없습니다.', 404)
     const original = await fetchOriginal(companyFlow(), photo).catch(() => null)
     if (original && createHash('sha256').update(original).digest('hex') !== photo.hash) return say('플로우의 사진이 그 사이 다른 사진으로 바뀌었습니다. 이 사진은 초안에 넣을 수 없습니다.', 409)
-    const data = original && await smallCopy(original, 3840).catch(() => null)
+    const data = original && await smallCopy(original, 3840, editsOf(photo)).catch(() => null)
     return data ? picture(data) : say('플로우에서 사진을 가져오지 못했습니다. 잠시 뒤 다시 해 주세요.', 502)
   },
 }
@@ -170,13 +174,17 @@ export const IncomingPhotos: CollectionConfig = {
     {
       name: 'warnings', label: '보이면 안 되는 것', type: 'select', hasMany: true, access: locked,
       options: Object.entries(WARNING_LABELS).map(([value, label]) => ({ value, label })),
-      admin: { readOnly: true, condition: data => !!data?.warnings?.length, description: '이 표시는 여기서 지울 수 없습니다. 쓰려면 플로우에서 내려받아 가린 뒤 사진 보관함에 올려 주세요.' },
+      admin: { readOnly: true, condition: data => !!data?.warnings?.length, description: '저절로 가리지 못한 것입니다. 이 표시는 여기서 지울 수 없습니다. 쓰려면 플로우에서 내려받아 가린 뒤 사진 보관함에 올려 주세요.' },
     },
     { name: 'building', label: '건물을 찍은 사진인가요?', type: 'select', options: [{ label: '예', value: 'yes' }, { label: '아니요', value: 'no' }, UNSURE] },
     { name: 'finished', label: '사진에 보이는 곳이 다 끝났나요?', type: 'select', options: [{ label: '완공', value: 'finished' }, { label: '공사 과정', value: 'progress' }, UNSURE], admin: { description: '남은 일이 하나도 없을 때만 완공입니다. 보호 필름, 공구, 자재, 비계가 보이면 공사 과정입니다.' } },
     { name: 'shows', label: '어디인가요?', type: 'select', options: [...ROOMS.map(v => ({ label: v, value: v })), UNSURE], admin: { condition: data => data?.finished === 'finished' } },
     { name: 'stage', label: '공정 단계', type: 'select', options: [...STAGES.map(([value, label]) => ({ value, label })), UNSURE, { label: '없음', value: 'none' }], admin: { condition: data => data?.finished === 'progress' } },
     { name: 'clear', label: '홈페이지에 쓸 만큼 또렷한가요?', type: 'select', options: [{ label: '예', value: 'yes' }, { label: '아니요', value: 'no' }] },
+    {
+      name: 'tilt', label: '기울기 바로잡기 (도)', type: 'number', min: -6, max: 6,
+      admin: { step: 0.25, description: '사진 속 벽과 기둥이 오른쪽으로 기운 각도입니다(왼쪽이면 음수). 그만큼 돌려서 보여 드리고, 보이는 그대로 초안에 들어갑니다. 잘못 돌렸으면 0으로 고치고 저장하세요.' },
+    },
     // Lets staff save when every answer is already right: the 저장 button stays off until something changes.
     { name: 'confirmed', label: '위 내용이 맞습니다', type: 'checkbox', defaultValue: false },
     { name: 'checkedBy', label: '확인한 직원', type: 'text', access: locked, admin: { readOnly: true, condition: data => !!data?.checkedBy } },
@@ -186,6 +194,7 @@ export const IncomingPhotos: CollectionConfig = {
     kept('postId', 'text', { required: true }),
     kept('projectId', 'text', { required: true }),
     kept('hash', 'text', { index: true }),
+    kept('blurs', 'json'),   // where faces, number plates and addresses are blurred (agent/edits.ts)
     kept('firstAnswer', 'json'),   // the AI's own answer, kept beside any correction so its error rate can be counted
     kept('tries', 'number', { defaultValue: 0 }),
     kept('lookedAt', 'date', { index: true }),
